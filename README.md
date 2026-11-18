@@ -1,0 +1,78 @@
+# Line Painting Robot
+
+Autonomous robot that paints a road-style arrow in a 4 m x 4 m field. Localization fuses AprilTag detections from two front cameras with wheel encoder odometry. See `docs/SPEC.md` for requirements.
+
+Single Python application on the Raspberry Pi. Every module also runs on a laptop against recorded data (replay mode).
+
+## Layout
+
+```
+robot/
+    interfaces.py      Shared message types
+    camera.py          Images and capture timestamps (live or replay)
+    tag_localizer.py   Images from both cameras -> absolute chassis pose
+    hardware.py        Encoder feedback and actuator commands over serial
+    localization.py    Planar EKF: encoder motion + tag pose -> estimated pose
+    controller.py      Estimated nozzle pose + path -> commands
+    mission.py         States: idle, positioning, painting, paused, fault
+    replay.py          Feeds recordings through the live interfaces
+    main.py            Wires modules together, live or replay
+config/
+    robot.yaml         Wheel radius, wheel base, encoder CPR, nozzle offset, camera mounts
+    tags.yaml          Tag family, size, world pose of each tag
+    camera_left.yaml   Left camera intrinsics
+    camera_right.yaml  Right camera intrinsics
+    localization.yaml  EKF noise and tag rejection limits
+    controller.yaml    Speed limits, path following and spray tolerances
+    hardware.yaml      Serial port, baud rate, command timeout
+docs/
+    SPEC.md
+    serial_protocol.md
+    coordinate_frames.md
+recordings/            Logged runs; large files stay out of git
+tests/
+tools/                 Calibration, recording, plotting scripts
+```
+
+## Cameras
+
+Two cameras at the front-left and front-right corners of the chassis, angled inward. Both are used for AprilTag localization. Each has its own intrinsics file and mount pose in `robot.yaml`.
+
+## Conventions
+
+- Units: meters, seconds, radians.
+- Timestamps: one monotonic clock on the Pi. Image timestamps are capture time.
+- World frame: right-handed, z up. Origin and axes defined in `tags.yaml`.
+- Chassis frame: origin at drive axle midpoint, +x forward, +y left, z up.
+- Heading: chassis +x from world +x, CCW positive, wrapped to (-pi, pi].
+- Nozzle pose: chassis pose plus `nozzle_offset`.
+
+## Interfaces
+
+| Message        | Fields                                                  | Producer      | Consumer            |
+| -------------- | ------------------------------------------------------- | ------------- | ------------------- |
+| EncoderReading | t, left_count, right_count                              | hardware      | localization        |
+| CameraFrame    | t, camera_id (left/right), image                        | camera        | tag_localizer       |
+| TagPose        | t (image), x, y, heading, covariance 3x3                | tag_localizer | localization        |
+| RobotState     | t, x, y, heading, speed, turn_rate, covariance          | localization  | controller, mission |
+| ControlCommand | t, left_wheel_target, right_wheel_target, spray_enabled | controller    | hardware            |
+
+Wheel target units: TBD.
+
+## Development Order
+
+1. Calibrate both cameras.
+2. Tag-only localization, shown in an OpenCV window or plot.
+3. Encoder odometry.
+4. EKF fusion.
+5. Dry-run arrow path with spray disabled.
+6. Spray control.
+7. Operator UI.
+
+## Setup
+
+```
+python -m venv .venv
+pip install -r requirements.txt
+pytest
+```

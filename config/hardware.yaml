@@ -1,0 +1,5 @@
+# Serial link to the microcontroller.
+
+port:                    # Serial port, e.g. /dev/ttyACM0 or COM3
+baud_rate:               # Link speed (baud)
+command_timeout:         # MCU stops motors and spray if no command within this time (s)

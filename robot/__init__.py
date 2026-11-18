@@ -1,0 +1,1 @@
+"""Line painting robot application."""

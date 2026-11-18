@@ -1,0 +1,7 @@
+# Front right corner camera settings and intrinsics.
+
+device:                  # Device index or path
+resolution:              # [width, height] in pixels
+fps:                     # Frames per second
+camera_matrix:           # 3x3 intrinsic matrix, row-major, from calibration
+distortion:              # Distortion coefficients, from calibration

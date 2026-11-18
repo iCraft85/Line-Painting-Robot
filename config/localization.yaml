@@ -1,0 +1,6 @@
+# EKF tuning.
+
+process_noise:           # Process noise for x, y, heading
+encoder_noise:           # Encoder motion noise
+tag_measurement_noise:   # Tag pose measurement noise for x, y, heading
+max_tag_distance:        # Ignore tag detections farther than this (m)

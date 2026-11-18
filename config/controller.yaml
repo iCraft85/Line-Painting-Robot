@@ -1,0 +1,6 @@
+# Path following limits.
+
+max_speed:               # Max forward speed (m/s)
+max_turn_rate:           # Max turn rate (rad/s)
+lookahead:               # Lookahead distance along path (m)
+spray_on_tolerance:      # Max nozzle distance from path to enable spray (m)

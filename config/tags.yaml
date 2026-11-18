@@ -1,0 +1,13 @@
+# AprilTag map. Tag poses define the world frame. Units: meters, radians.
+
+family: tag36h11
+tag_size:                # Black border edge length (m)
+
+tags: []                 # One entry per tag placed in the world
+# Example:
+# tags:
+#   - id: 0
+#     x: 0.0
+#     y: 0.0
+#     z: 0.0
+#     yaw: 0.0

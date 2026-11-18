@@ -1,0 +1,27 @@
+# Robot geometry. Units: meters, radians.
+
+wheel_radius:            # Drive wheel radius (m)
+wheel_base:              # Distance between drive wheel contact points (m)
+encoder_counts_per_rev:  # Encoder counts per wheel revolution
+
+nozzle_offset:           # Nozzle position in chassis frame (m)
+  x:
+  y:
+
+# Camera poses in chassis frame (m, rad). Both cameras sit on the front
+# corners of the frame and face inward toward each other.
+left_camera_mount:       # Front left corner, yaw negative (facing right)
+  x:
+  y:
+  z:
+  roll:
+  pitch:
+  yaw:
+
+right_camera_mount:      # Front right corner, yaw positive (facing left)
+  x:
+  y:
+  z:
+  roll:
+  pitch:
+  yaw:
