@@ -1,7 +1,10 @@
-# Front left corner camera settings and intrinsics.
-
-device:                  # Device index or path
-resolution:              # [width, height] in pixels
-fps:                     # Frames per second
-camera_matrix:           # 3x3 intrinsic matrix, row-major, from calibration
-distortion:              # Distortion coefficients, from calibration
+device: null
+resolution: [640, 480]
+fps: null
+camera_matrix:
+- [446.2611023833745, 0.0, 335.6033211725677]
+- [0.0, 438.50195109113963, 227.74686960984494]
+- [0.0, 0.0, 1.0]
+distortion: [0.34596222185564574, -0.6022188648127318, -0.00041057288833941396, 0.0006396707476331124,
+  0.0]
+rms: 0.43671027448324934
