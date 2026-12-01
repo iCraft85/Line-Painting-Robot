@@ -49,15 +49,15 @@ Two cameras at the front-left and front-right corners of the chassis, angled inw
 
 ## Interfaces
 
-| Message        | Fields                                                  | Producer      | Consumer            |
-| -------------- | ------------------------------------------------------- | ------------- | ------------------- |
-| EncoderReading | t, left_count, right_count                              | hardware      | localization        |
-| CameraFrame    | t, camera_id (left/right), image                        | camera        | tag_localizer       |
-| TagPose        | t (image), x, y, heading, covariance 3x3                | tag_localizer | localization        |
-| RobotState     | t, x, y, heading, speed, turn_rate, covariance          | localization  | controller, mission |
-| ControlCommand | t, left_wheel_target, right_wheel_target, spray_enabled | controller    | hardware            |
+| Message        | Fields                                                                                      | Producer      | Consumer            |
+| -------------- | ------------------------------------------------------------------------------------------- | ------------- | ------------------- |
+| EncoderReading | t, left_count, right_count                                                                  | hardware      | localization        |
+| CameraFrame    | t (capture), camera_id (left/right), image (raw grayscale uint8)                            | camera        | tag_localizer       |
+| TagPose        | t (capture), x, y, heading, covariance 3x3, tag_ids, num_corners, reprojection_error (px)   | tag_localizer | localization        |
+| RobotState     | t, x, y, heading, speed, turn_rate, covariance 5x5                                          | localization  | controller, mission |
+| ControlCommand | t, left_wheel_target, right_wheel_target, spray_enabled                                     | controller    | hardware            |
 
-Wheel target units: TBD.
+Wheel targets are in rad/s. Messages validate their fields on construction and raise `ValueError` on bad input (see `robot/interfaces.py`).
 
 ## Development Order
 
@@ -74,5 +74,5 @@ Wheel target units: TBD.
 ```
 python -m venv .venv
 pip install -r requirements.txt
-pytest
+python -m pytest
 ```
