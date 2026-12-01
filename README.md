@@ -9,14 +9,25 @@ Single Python application on the Raspberry Pi. Every module also runs on a lapto
 ```
 robot/
     interfaces.py      Shared message types
-    camera.py          Images and capture timestamps (live or replay)
-    tag_localizer.py   Images from both cameras -> absolute chassis pose
-    hardware.py        Encoder feedback and actuator commands over serial
-    localization.py    Planar EKF: encoder motion + tag pose -> estimated pose
-    controller.py      Estimated nozzle pose + path -> commands
-    mission.py         States: idle, positioning, painting, paused, fault
-    replay.py          Feeds recordings through the live interfaces
+    geometry.py        Transform helpers (rotations, 4x4 poses)
     main.py            Wires modules together, live or replay
+    odometry.py        Encoder counts -> relative motion
+    subsystems/
+        drivetrain/        Drivetrain with real (serial) and sim IO
+    vision/
+        camera.py          Images and capture timestamps (live or replay)
+        tag_map.py         Tag poses from YAML -> world corner coordinates
+        tag_localizer.py   Images from both cameras -> absolute chassis pose
+    estimation/
+        localization.py    Planar EKF: encoder motion + tag pose -> estimated pose
+    control/
+        controller.py      Estimated nozzle pose + path -> commands
+        mission.py         States: idle, positioning, painting, paused, fault
+    replay/
+        replay.py          Feeds recordings through the live interfaces
+    sim/
+        synthetic_camera.py  Robot pose -> simulated tag corner pixels
+        viewer.py            Interactive top-down + camera view (python -m robot.sim.viewer)
 config/
     robot.yaml         Wheel radius, wheel base, encoder CPR, nozzle offset, camera mounts
     tags.yaml          Tag family, size, world pose of each tag
@@ -25,6 +36,8 @@ config/
     localization.yaml  EKF noise and tag rejection limits
     controller.yaml    Speed limits, path following and spray tolerances
     hardware.yaml      Serial port, baud rate, command timeout
+    sim/
+        tags_placeholder.yaml  Fake 16-tag layout for simulation
 docs/
     SPEC.md
     serial_protocol.md

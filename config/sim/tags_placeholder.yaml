@@ -1,0 +1,7 @@
+# Placeholder tag layout for simulation. Replace with config/tags.yaml once tags are surveyed.
+# 4 tags per wall, facing inward. yaw = direction the tag face points (rad).
+
+family: tag36h11
+tag_size: 0.1626          # Black square edge (m)
+
+tags: []
