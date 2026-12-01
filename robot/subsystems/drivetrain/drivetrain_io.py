@@ -68,13 +68,28 @@ class DrivetrainHardwareIO(DrivetrainIO):
         return (self.left_position, self.right_position)
 
     def update(self) -> None:
-        # Sent every call: the firmware stops the motors if it hears nothing for 500 ms
+        # Clear out stale backlog if the buffer gets backed up
+        if self.serial.in_waiting > 256:
+            self.serial.reset_input_buffer()
+            self.buffer = b""
+
+        # Send current velocity command to Arduino
         left = self.left_velocity / self.wheel_radius    # m/s -> wheel rad/s
         right = self.right_velocity / self.wheel_radius
+
+        left = -left
+        right = -right
+        
         self.serial.write(f"V {left:.4f} {right:.4f}\n".encode())
 
+        # Read available bytes into the buffer
         self.buffer += self.serial.read(self.serial.in_waiting)
         *lines, self.buffer = self.buffer.split(b"\n")
+        
+        # Keep only the latest telemetry packet to prevent lag queueing
+        if len(lines) > 1:
+            lines = [lines[-1]]
+
         for line in lines:
             fields = line.split()
             if len(fields) == 7 and fields[0] == b"E":

@@ -10,12 +10,12 @@ from mission import *
 from debug.visualizer import RobotVisualizer
 
 # Configures if we should run in sim or real mode
-IS_REAL_ROBOT = False 
+IS_REAL_ROBOT = False
 
 def main():
     # 1. Choose the IO implementation
     if IS_REAL_ROBOT:
-        io = DrivetrainHardwareIO("/dev/ttyACM0", Drivetrain.WHEEL_RADIUS)
+        io = DrivetrainHardwareIO("COM3", Drivetrain.WHEEL_RADIUS)
         print("Running on REAL hardware.")
     else:
         io = DrivetrainSimIO(Drivetrain.WHEEL_RADIUS)
@@ -26,10 +26,16 @@ def main():
     visualizer = RobotVisualizer()
 
     # Main robot loop (replace with mission later)
+    # auto_generator = get_autonomous()
+
     while True:
         start_time = time.time()
 
         run_teleop()
+        # try:
+        #     next(auto_generator)
+        # except StopIteration:
+        #     drivetrain.arcade_drive(0.0, 0.0)
 
         # Always update core subsystems and pose estimation
         drivetrain.periodic()
