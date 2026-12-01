@@ -12,10 +12,10 @@ IS_REAL_ROBOT = False
 def main():
     # 1. Choose the IO implementation
     if IS_REAL_ROBOT:
-        io = DrivetrainHardwareIO()
+        io = DrivetrainHardwareIO("/dev/ttyACM0", Drivetrain.WHEEL_RADIUS)
         print("Running on REAL hardware.")
     else:
-        io = DrivetrainSimIO()
+        io = DrivetrainSimIO(Drivetrain.WHEEL_RADIUS)
         print("Running in SIMULATION.")
 
     # 2. Initialize the Singleton Drivetrain with the chosen IO
@@ -25,8 +25,8 @@ def main():
     while True:
         start_time = time.time()
 
-        # Example: Command robot to move forward and turn slightly
-        drivetrain.arcade_drive(forward=0.5, rotation=0.1)
+        # Test
+        drivetrain.arcade_drive(forward=0, rotation=0.0)
 
         # Run periodic updates (reads sensors, updates odometry)
         drivetrain.periodic()

@@ -2,6 +2,7 @@ from .drivetrain_io import DrivetrainIO
 
 class Drivetrain:
     _instance = None
+    WHEEL_RADIUS = 0.05  # meters
 
     def __init__(self, io: DrivetrainIO):
         if Drivetrain._instance is not None:
@@ -11,6 +12,7 @@ class Drivetrain:
         
         # Robot geometry
         self.track_width = 0.5  # meters
+        self.wheel_radius = type(self).WHEEL_RADIUS
         
         # Odometry pose
         self.x = 0.0
@@ -36,7 +38,15 @@ class Drivetrain:
         return cls._instance
 
     def arcade_drive(self, forward: float, rotation: float):
-        """Convert joystick-style arcade inputs to left/right velocities."""
+        """Convert arcade-style joystick inputs to left and right wheel velocities.
+        
+        Args:
+            forward (float): The forward/backward component of the joystick input [-1, 1].
+            rotation (float): The rotational component of the joystick input [-1, 1].
+
+        Returns:
+            None
+        """
         max_velocity = 1.0
         left_speed = forward - rotation
         right_speed = forward + rotation
@@ -44,7 +54,7 @@ class Drivetrain:
         self.io.set_velocity(left_speed * max_velocity, right_speed * max_velocity)
 
     def periodic(self):
-        """Call this every control loop cycle (e.g., every 20ms)."""
+        """Call this every control loop cycle."""
         # 1. Tell IO to step (read sensors or update sim physics)
         self.io.update()
         
@@ -64,4 +74,9 @@ class Drivetrain:
         self.theta += d_theta
 
     def get_pose(self) -> dict:
+        """Return the current odometry pose of the robot in the global frame.
+
+        Returns:
+            dict: A dictionary containing the robot's pose with keys 'x', 'y', and 'theta'.
+        """
         return {"x": self.x, "y": self.y, "theta": self.theta}
