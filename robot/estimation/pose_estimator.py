@@ -2,7 +2,6 @@ from subsystems.drivetrain import Drivetrain
 
 class PoseEstimator:
     _instance = None
-    WHEEL_RADIUS = 0.05  # meters
 
     def __init__(self):
         if PoseEstimator._instance is not None:
