@@ -75,6 +75,33 @@ class CameraFrame:
 
 
 @dataclass(frozen=True, slots=True, eq=False)
+class TagDetection:
+    """One tag found in one camera image. Produced by the detector or the simulator.
+
+    Attributes:
+        t: Capture time of the image (s).
+        camera_id: Which camera saw the tag.
+        tag_id: Tag ID.
+        corners: Raw (distorted) pixel coordinates, shape (4, 2), float.
+            Counter-clockwise in the image starting at the tag's bottom-left
+            (pupil-apriltags order).
+    """
+
+    t: float
+    camera_id: CameraId
+    tag_id: int
+    corners: np.ndarray
+
+    def __post_init__(self):
+        if self.camera_id not in ("left", "right"):
+            raise ValueError(f"camera_id must be 'left' or 'right', got {self.camera_id!r}")
+        if not isinstance(self.corners, np.ndarray) or self.corners.shape != (4, 2):
+            raise ValueError(f"TagDetection.corners must be a (4, 2) array, got {getattr(self.corners, 'shape', type(self.corners))}")
+        if not np.isfinite(self.corners).all():
+            raise ValueError("TagDetection.corners must be finite")
+
+
+@dataclass(frozen=True, slots=True, eq=False)
 class TagPose:
     """Absolute chassis pose computed from tag detections in one or both cameras.
 

@@ -1,118 +1,130 @@
-"""Detect AprilTags from the camera and show each tag's ID, distance and yaw.
+"""Detect AprilTags from a camera and show each tag's ID, distance and yaw.
 
 Usage:
-    python tools/tag_test.py --camera 1 --config config/camera_left.yaml
+    python tools/tag_test.py                            # both cameras, windows (laptop)
+    python tools/tag_test.py --preview                  # both cameras, browser view (Pi over SSH)
+    python tools/tag_test.py --camera left --preview    # one camera
 
-Press 'c' to open camera settings, 'q' to quit.
+Press 'q' in the window or Ctrl+C in the terminal to quit.
 """
 
 import argparse
 import math
+import sys
+import time
 from pathlib import Path
 
 import cv2
 import numpy as np
-import yaml
 from pupil_apriltags import Detector
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # make `robot` importable
+from robot.debug.web_preview import WebPreview
+from robot.vision.camera import Camera
 
 TAG_SIZE = 0.1575  # Black square edge, meters.
 
-EXPOSURE = -8  # ~1/256 s; higher is brighter
-
-
-def apply_exposure(cap, exposure):
-    """Force manual exposure after streaming starts.
-
-    The DirectShow driver ignores exposure set before the first frames and only
-    applies a value when it changes, so toggle auto exposure and step the value.
-    """
-    for _ in range(5):                         # start the stream
-        cap.read()
-    cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 1)     # auto on
-    cap.read()
-    cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0)     # auto off (manual)
-    cap.set(cv2.CAP_PROP_EXPOSURE, exposure + 1)
-    cap.read()
-    cap.set(cv2.CAP_PROP_EXPOSURE, exposure)
-    print("auto exposure:", cap.get(cv2.CAP_PROP_AUTO_EXPOSURE))
-    print("exposure:", cap.get(cv2.CAP_PROP_EXPOSURE))
-
-
 p = argparse.ArgumentParser()
-p.add_argument("--camera", type=int, default=1, help="camera index")
-p.add_argument("--config", default="config/camera_left.yaml", help="calibrated camera YAML")
+p.add_argument("--camera", nargs="+", default=["left", "right"], choices=["left", "right"])
+p.add_argument("--preview", action="store_true", help="show in a browser instead of a window")
 args = p.parse_args()
 
-# Load calibration: camera matrix K and lens distortion coefficients
-calib = yaml.safe_load(Path(args.config).read_text())
-K = np.array(calib["camera_matrix"])
-dist_coeffs = np.array(calib["distortion"])
-width, height = calib["resolution"]
 
-# Intrinsics from K (used by the pose solver)
-fx, fy = K[0, 0], K[1, 1]
-cx, cy = K[0, 2], K[1, 2]
-print(f"fx={fx:.1f}  fy={fy:.1f}  cx={cx:.1f}  cy={cy:.1f}")
+def draw_label(img, lines, top_left):
+    """Draw lines of text on a dark box so they stay readable on any background."""
+    font, scale, thick, pad = cv2.FONT_HERSHEY_SIMPLEX, 0.6, 1, 4
+    sizes = [cv2.getTextSize(t, font, scale, thick)[0] for t in lines]
+    line_h = max(h for _, h in sizes) + 6
+    w = max(w for w, _ in sizes) + 2 * pad
+    h = line_h * len(lines) + pad
+    x, y = top_left
+    x = min(max(x, 0), img.shape[1] - w)  # keep the box inside the image
+    y = min(max(y, 0), img.shape[0] - h)
+    cv2.rectangle(img, (x, y), (x + w, y + h), (0, 0, 0), -1)
+    for i, t in enumerate(lines):
+        cv2.putText(img, t, (x + pad, y + pad + line_h * (i + 1) - 6), font, scale,
+                    (0, 255, 255), thick, cv2.LINE_AA)
 
-# Undistortion lookup maps, built once: for each output pixel, where to sample the raw image
-map1, map2 = cv2.initUndistortRectifyMap(K, dist_coeffs, None, K, (width, height), cv2.CV_16SC2)
 
-# Tag detector (quad_decimate=2 runs on a half-size image for speed)
-detector = Detector(families="tag36h11", quad_decimate=2.0)
+class TagCamera:
+    """One camera plus what's needed to undistort its images and estimate tag poses."""
 
-# Open the camera with the same settings used for calibration
-cap = cv2.VideoCapture(args.camera, cv2.CAP_DSHOW)
+    def __init__(self, camera_id):
+        self.cam = Camera(camera_id)
+        calib = self.cam.config
 
-cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-cap.set(cv2.CAP_PROP_FPS, 30)  # Max FPS at 640x480 MJPG is 200
-apply_exposure(cap, EXPOSURE)
-print("press c to open camera settings, q to quit")
+        # Load calibration: camera matrix K and lens distortion coefficients
+        K = np.array(calib["camera_matrix"])
+        dist_coeffs = np.array(calib["distortion"])
+        width, height = calib["resolution"]
 
-while True:
-    ok, frame = cap.read()
-    if not ok:
-        break
+        # Intrinsics from K (used by the pose solver)
+        self.params = (K[0, 0], K[1, 1], K[0, 2], K[1, 2])
+        print(f"{camera_id}: fx={K[0, 0]:.1f}  fy={K[1, 1]:.1f}  cx={K[0, 2]:.1f}  cy={K[1, 2]:.1f}")
 
-    # Remove lens distortion so the pinhole model (fx, fy, cx, cy) holds across the whole image
-    frame = cv2.remap(frame, map1, map2, cv2.INTER_LINEAR)
+        # Undistortion lookup maps, built once: for each output pixel, where to sample the raw image
+        self.map1, self.map2 = cv2.initUndistortRectifyMap(
+            K, dist_coeffs, None, K, (width, height), cv2.CV_16SC2)
 
-    # The detector works on grayscale images
-    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
-    # Find tags and estimate each one's pose relative to the camera
-    detections = detector.detect(
-        gray,
-        estimate_tag_pose=True,
-        camera_params=(fx, fy, cx, cy),
-        tag_size=TAG_SIZE,
-    )
+cams = [TagCamera(c) for c in args.camera]
 
-    for d in detections:
-        # Outline the tag in green
-        pts = d.corners.astype(int).reshape(-1, 1, 2)
-        cv2.polylines(frame, [pts], True, (0, 255, 0), 2)
+# Tag detector. quad_decimate=1 searches the full-resolution image: slower, but far tags
+# (about 17 px wide at 4 m) keep enough pixels for accurate corners.
+detector = Detector(families="tag36h11", quad_decimate=1.0, nthreads=4)
 
-        tag_u, tag_v = d.center.astype(int)
-        x0, y0 = d.corners[0].astype(int)
+preview = WebPreview() if args.preview else None
 
-        # Distance to the tag and its rotation around the vertical axis
-        dist = np.linalg.norm(d.pose_t)
-        yaw = math.degrees(math.atan2(d.pose_R[0, 2], d.pose_R[2, 2]))
+try:
+    running = True
+    while running:
+        for tc in cams:  # one frame from each camera per pass
+            frame = tc.cam.wait_new()
+            if frame is None:
+                print(f"no frame from {tc.cam.camera_id}")
+                continue
 
-        # Draw the tag ID at its center, and distance and yaw next to its first corner
-        cv2.putText(frame, str(d.tag_id), (tag_u, tag_v), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2)
-        cv2.circle(frame, (x0, y0), 5, (0, 255, 255), -1)
-        cv2.putText(frame, f"{dist:.2f} m", (x0 + 8, y0 - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
-        cv2.putText(frame, f"{yaw:+.1f} deg", (x0 + 8, y0 + 14), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
+            # Remove lens distortion so the pinhole model (fx, fy, cx, cy) holds across the whole image
+            gray = cv2.remap(frame.image, tc.map1, tc.map2, cv2.INTER_LINEAR)
 
-    cv2.imshow("tag_test", frame)
-    key = cv2.waitKey(1) & 0xFF
-    if key == ord("q"):
-        break
-    if key == ord("c"):
-        cap.set(cv2.CAP_PROP_SETTINGS, 1)  # driver settings window (DirectShow)
+            # Find tags and estimate each one's pose relative to the camera
+            t0 = time.perf_counter()
+            detections = detector.detect(
+                gray,
+                estimate_tag_pose=True,
+                camera_params=tc.params,
+                tag_size=TAG_SIZE,
+            )
 
-cap.release()
-cv2.destroyAllWindows()
+            detect_ms = (time.perf_counter() - t0) * 1000
+
+            display = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)  # color, so the overlay stands out
+            draw_label(display, [f"detect {detect_ms:.0f} ms"], (0, 0))
+            for d in detections:
+                # Outline the tag in green
+                pts = d.corners.astype(int).reshape(-1, 1, 2)
+                cv2.polylines(display, [pts], True, (0, 255, 0), 2)
+
+                # Distance to the tag and its rotation around the vertical axis
+                dist = np.linalg.norm(d.pose_t)
+                yaw = math.degrees(math.atan2(d.pose_R[0, 2], d.pose_R[2, 2]))
+
+                # Label below the tag so it doesn't cover the pattern
+                x_left = int(d.corners[:, 0].min())
+                y_bottom = int(d.corners[:, 1].max())
+                draw_label(display, [f"id {d.tag_id}", f"{dist:.2f} m", f"{yaw:+.1f} deg"],
+                           (x_left, y_bottom + 6))
+
+            if preview:
+                preview.show(frame.camera_id, display)
+            else:
+                cv2.imshow(frame.camera_id, display)
+        if not preview and cv2.waitKey(1) & 0xFF == ord("q"):
+            running = False
+except KeyboardInterrupt:
+    pass
+finally:
+    for tc in cams:
+        tc.cam.close()
+    if not preview:
+        cv2.destroyAllWindows()

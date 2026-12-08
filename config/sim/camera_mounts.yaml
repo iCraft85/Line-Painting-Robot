@@ -1,0 +1,19 @@
+# Placeholder camera mounts in chassis frame for simulation. Units: m, rad.
+# Replace with measured values in config/robot.yaml.
+# Positive yaw looks left, positive pitch looks down. Both cameras face slightly inward (angle not yet measured).
+
+left:
+  x: 0.15
+  y: 0.15
+  z: 0.15
+  roll: 0.0
+  pitch: 0.0
+  yaw: -0.1745      # -10 deg, looks slightly right
+
+right:
+  x: 0.15
+  y: -0.15
+  z: 0.15
+  roll: 0.0
+  pitch: 0.0
+  yaw: 0.1745       # +10 deg, looks slightly left

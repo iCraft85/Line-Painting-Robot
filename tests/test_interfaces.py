@@ -6,7 +6,9 @@ import math
 import numpy as np
 import pytest
 
-from robot.interfaces import CameraFrame, ControlCommand, EncoderReading, RobotState, TagPose
+from robot.interfaces import (
+    CameraFrame, ControlCommand, EncoderReading, RobotState, TagDetection, TagPose,
+)
 
 
 def make_frame(**overrides):
@@ -159,3 +161,15 @@ def test_control_command_is_frozen():
     cmd = ControlCommand(0.0, 1.0, 1.0, False)
     with pytest.raises(dataclasses.FrozenInstanceError):
         cmd.spray_enabled = True
+
+
+# TagDetection
+
+def test_tag_detection_valid():
+    TagDetection(0.0, "right", 3, np.zeros((4, 2)))
+
+
+@pytest.mark.parametrize("corners", [np.zeros((3, 2)), np.full((4, 2), np.nan), [[0, 0]] * 4])
+def test_tag_detection_rejects_bad_corners(corners):
+    with pytest.raises(ValueError):
+        TagDetection(0.0, "left", 0, corners)
