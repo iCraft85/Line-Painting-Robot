@@ -6,8 +6,9 @@ import numpy as np
 import pytest
 
 from robot.geometry import (
-    invert, make_transform, pose_to_transform, rot_x, rot_y, rot_z,
-    to_planar, transform_points, wrap_angle,
+    R_BODY_OPTICAL, camera_mount_transform, invert, make_transform,
+    pose_to_transform, rot_x, rot_y, rot_z, to_planar, transform_points,
+    wrap_angle,
 )
 
 
@@ -89,3 +90,44 @@ def test_invert_does_not_mutate():
     before = T.copy()
     invert(T)
     assert np.array_equal(T, before)
+
+
+# Camera mount
+
+def chassis_to_cam(mount, p):
+    """Express chassis point p in the camera frame of a mount."""
+    return transform_points(invert(mount), p)
+
+
+def test_body_optical_is_rotation():
+    assert np.allclose(R_BODY_OPTICAL @ R_BODY_OPTICAL.T, np.eye(3))
+    assert math.isclose(np.linalg.det(R_BODY_OPTICAL), 1.0)
+
+
+def test_straight_ahead_is_on_optical_axis():
+    assert np.allclose(chassis_to_cam(camera_mount_transform(0, 0, 0), [1, 0, 0]), [0, 0, 1])
+
+
+def test_left_appears_left_in_image():
+    assert chassis_to_cam(camera_mount_transform(0, 0, 0), [1, 0.2, 0])[0] < 0
+
+
+def test_up_appears_up_in_image():
+    assert chassis_to_cam(camera_mount_transform(0, 0, 0), [1, 0, 0.2])[1] < 0
+
+
+def test_yaw_negative_looks_right():
+    a = math.radians(-30)
+    mount = camera_mount_transform(0, 0, 0, yaw=a)
+    assert np.allclose(chassis_to_cam(mount, [math.cos(a), math.sin(a), 0]), [0, 0, 1])
+
+
+def test_pitch_positive_looks_down():
+    a = math.radians(10)
+    mount = camera_mount_transform(0, 0, 0, pitch=a)
+    assert np.allclose(chassis_to_cam(mount, [math.cos(a), 0, -math.sin(a)]), [0, 0, 1])
+
+
+def test_mount_translation():
+    mount = camera_mount_transform(0.15, 0.15, 0.15)
+    assert np.allclose(chassis_to_cam(mount, [1.15, 0.15, 0.15]), [0, 0, 1])

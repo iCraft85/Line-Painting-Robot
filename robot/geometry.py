@@ -76,3 +76,22 @@ def to_planar(T):
     """(x, y, yaw) of a 4x4 transform, yaw wrapped to (-pi, pi]."""
     yaw = math.atan2(T[1, 0], T[0, 0])
     return float(T[0, 3]), float(T[1, 3]), wrap_angle(yaw)
+
+
+# Camera optical frame (OpenCV): x right in the image, y down, z out of the lens.
+# Columns are the optical axes expressed in a chassis-style body frame
+# (x forward, y left, z up): x_opt = -y_body, y_opt = -z_body, z_opt = +x_body.
+R_BODY_OPTICAL = np.array([[0.0, 0.0, 1.0],
+                           [-1.0, 0.0, 0.0],
+                           [0.0, -1.0, 0.0]])
+
+
+def camera_mount_transform(x, y, z, roll=0.0, pitch=0.0, yaw=0.0):
+    """T_chassis_cam for a camera mounted on the chassis.
+
+    Position and angles use chassis conventions: positive yaw looks left,
+    positive pitch looks down, roll is about the lens axis. The returned
+    transform's frame is the OpenCV optical frame.
+    """
+    T_chassis_body = pose_to_transform(x, y, z, roll, pitch, yaw)
+    return T_chassis_body @ make_transform(R_BODY_OPTICAL, [0.0, 0.0, 0.0])

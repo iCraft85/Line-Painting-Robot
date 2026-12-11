@@ -16,6 +16,7 @@ robot/
         drivetrain/        Drivetrain with real (serial) and sim IO
     vision/
         camera.py          Images and capture timestamps (live or replay)
+        camera_model.py    Intrinsics + mount pose; projects camera-frame points to pixels
         tag_map.py         Tag poses from YAML -> world corner coordinates
         tag_localizer.py   Images from both cameras -> absolute chassis pose
     estimation/
@@ -28,6 +29,7 @@ robot/
     sim/
         synthetic_camera.py  Robot pose -> simulated tag corner pixels
         viewer.py            Interactive top-down + camera view (python -m robot.sim.viewer)
+        accuracy_map.py      Predicted tag-only error across the field (python -m robot.sim.accuracy_map)
 config/
     robot.yaml         Wheel radius, wheel base, encoder CPR, nozzle offset, camera mounts
     tags.yaml          Tag family, size, world pose of each tag
@@ -38,6 +40,7 @@ config/
     hardware.yaml      Serial port, baud rate, command timeout
     sim/
         tags_placeholder.yaml  Fake 16-tag layout for simulation
+        camera_mounts.yaml     Placeholder camera mount poses for simulation
 docs/
     SPEC.md
     serial_protocol.md

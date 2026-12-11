@@ -1,7 +1,29 @@
 # Placeholder tag layout for simulation. Replace with config/tags.yaml once tags are surveyed.
-# 4 tags per wall, facing inward. yaw = direction the tag face points (rad).
+# Field is 0..4 m in x and y. 4 tags per wall, 0.1 m outside the field edge, facing inward.
+# x, y, z: center of the black square (m). yaw: direction the tag face points (rad).
+# z = 0.05 m mount height + half the 8 in printed tag.
 
 family: tag36h11
 tag_size: 0.1626          # Black square edge (m)
 
-tags: []
+tags:
+  # south wall, facing +y
+  - {id:  0, x:  0.5, y: -0.1, z: 0.15, yaw:  1.5708}
+  - {id:  1, x:  1.5, y: -0.1, z: 0.15, yaw:  1.5708}
+  - {id:  2, x:  2.5, y: -0.1, z: 0.15, yaw:  1.5708}
+  - {id:  3, x:  3.5, y: -0.1, z: 0.15, yaw:  1.5708}
+  # east wall, facing -x
+  - {id:  4, x:  4.1, y:  0.5, z: 0.15, yaw:  3.1416}
+  - {id:  5, x:  4.1, y:  1.5, z: 0.15, yaw:  3.1416}
+  - {id:  6, x:  4.1, y:  2.5, z: 0.15, yaw:  3.1416}
+  - {id:  7, x:  4.1, y:  3.5, z: 0.15, yaw:  3.1416}
+  # north wall, facing -y
+  - {id:  8, x:  3.5, y:  4.1, z: 0.15, yaw: -1.5708}
+  - {id:  9, x:  2.5, y:  4.1, z: 0.15, yaw: -1.5708}
+  - {id: 10, x:  1.5, y:  4.1, z: 0.15, yaw: -1.5708}
+  - {id: 11, x:  0.5, y:  4.1, z: 0.15, yaw: -1.5708}
+  # west wall, facing +x
+  - {id: 12, x: -0.1, y:  3.5, z: 0.15, yaw:  0.0000}
+  - {id: 13, x: -0.1, y:  2.5, z: 0.15, yaw:  0.0000}
+  - {id: 14, x: -0.1, y:  1.5, z: 0.15, yaw:  0.0000}
+  - {id: 15, x: -0.1, y:  0.5, z: 0.15, yaw:  0.0000}
