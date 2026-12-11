@@ -98,25 +98,26 @@ class DrivetrainHardwareIO(DrivetrainIO):
         left = self.left_velocity / self.wheel_radius
         right = self.right_velocity / self.wheel_radius
 
-        if not left == self.last_left_velocity and not right == self.last_right_velocity:
+        if left != self.last_left_velocity or right != self.last_right_velocity:
             self.serial.write(f"V {left:.4f} {right:.4f}\n".encode())
             self.serial.flush()
+            self.last_left_velocity = left
+            self.last_right_velocity = right
 
-        self.buffer += self.serial.read(self.serial.in_waiting)
+        waiting = self.serial.in_waiting
+        if waiting > 0:
+            self.buffer += self.serial.read(waiting)
+
         *lines, self.buffer = self.buffer.split(b"\n")
-        
-        if len(lines) > 1:
-            lines = [lines[-1]]
-
-        for line in reversed(lines):
-            f = line.split()
-            if len(f) == 3 and f[0] == b"G":
-                self.yaw = float(f[2])
-                break
 
         for line in lines:
+            line = line.strip()
+            if not line:
+                continue
             fields = line.split()
-            if len(fields) == 7 and fields[0] == b"E":
+            if len(fields) == 3 and fields[0] == b"G":
+                self.yaw = float(fields[2])
+            elif len(fields) == 7 and fields[0] == b"E":
                 self.left_position = int(fields[2]) * self.meters_per_tick
                 self.right_position = int(fields[3]) * self.meters_per_tick
                 self.measured_left_vel = float(fields[4])

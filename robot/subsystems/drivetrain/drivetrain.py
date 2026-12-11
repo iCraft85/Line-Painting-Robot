@@ -18,10 +18,10 @@ class Drivetrain:
         self.wheel_radius = type(self).WHEEL_RADIUS # meters
         
         # Initialize PID controllers with clamped outputs
-        self.forward_pid = PID(0.0, 0.0, 0, setpoint=0.0)
+        self.forward_pid = PID(1.0, 0.0, 0.0, setpoint=0.0)
         self.forward_pid.output_limits = (0.0, 0.6)  # Clamp forward speed
 
-        self.rotation_pid = PID(0.0, 0.0, 0, setpoint=0.0) # Strong d because of motor accel limits
+        self.rotation_pid = PID(1.9, 0.03, 0.12, setpoint=0.0) # Strong d because of motor accel limits
         self.rotation_pid.output_limits = (-0.2, 0.2) # Clamp rotation speed
         
         # Odometry pose
@@ -83,12 +83,12 @@ class Drivetrain:
             # Don't attempt to move forward until the angle is close
             if abs(angle_error) > self.AUTO_ANGLE_TOL:  # Threshold for acceptable angle error (0.1 rad)
                 forward = 0.0
-                # print(f"Angle error large: {angle_error}")
+                print(f"Angle error large: {angle_error}")
             else:
                 # Feed distance error into forward PID
                 self.forward_pid.setpoint = 0.0
                 forward = self.forward_pid(-distance)
-                # print(f"Forward PID output: {forward}")
+                print(f"Forward PID output: {forward}")
 
             # Feed angle error into rotation PID (negate if steering is inverted)
             self.rotation_pid.setpoint = 0.0
