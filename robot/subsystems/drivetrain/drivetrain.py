@@ -4,8 +4,8 @@ import math
 
 class Drivetrain:
     _instance = None
-    WHEEL_RADIUS = 0.01  # meters
     AUTO_ANGLE_TOL = 0.2
+    WHEEL_RADIUS = 0.1  # meters
 
     def __init__(self, io: DrivetrainIO):
         if Drivetrain._instance is not None:
@@ -15,13 +15,13 @@ class Drivetrain:
         
         # Robot geometry
         self.track_width = 0.610  # meters
-        self.wheel_radius = type(self).WHEEL_RADIUS
+        self.wheel_radius = type(self).WHEEL_RADIUS # meters
         
         # Initialize PID controllers with clamped outputs
         self.forward_pid = PID(0.0, 0.0, 0, setpoint=0.0)
         self.forward_pid.output_limits = (0.0, 0.6)  # Clamp forward speed
 
-        self.rotation_pid = PID(0.1, 0.0, 0, setpoint=0.0) # Strong d because of motor accel limits
+        self.rotation_pid = PID(0.0, 0.0, 0, setpoint=0.0) # Strong d because of motor accel limits
         self.rotation_pid.output_limits = (-0.2, 0.2) # Clamp rotation speed
         
         # Odometry pose
@@ -49,7 +49,7 @@ class Drivetrain:
 
     def arcade_drive(self, forward: float, rotation: float):
         """Convert arcade-style joystick inputs to left and right wheel velocities."""
-        max_velocity = 2.0
+        max_velocity = 0.5
         left_speed = forward - rotation
         right_speed = forward + rotation
         
@@ -112,7 +112,11 @@ class Drivetrain:
         
         self.x += d_center * math.cos(self.theta + d_theta / 2.0)
         self.y += d_center * math.sin(self.theta + d_theta / 2.0)
-        self.theta += d_theta
+
+        if hasattr(self.io, 'yaw'):
+            self.theta = self.io.yaw
+        else:   
+            self.theta += d_theta
 
     def get_pose(self) -> dict:
         """Return the current odometry pose of the robot in the global frame."""

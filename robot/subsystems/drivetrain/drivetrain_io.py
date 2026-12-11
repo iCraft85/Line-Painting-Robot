@@ -108,6 +108,12 @@ class DrivetrainHardwareIO(DrivetrainIO):
         if len(lines) > 1:
             lines = [lines[-1]]
 
+        for line in reversed(lines):
+            f = line.split()
+            if len(f) == 3 and f[0] == b"G":
+                self.yaw = float(f[2])
+                break
+
         for line in lines:
             fields = line.split()
             if len(fields) == 7 and fields[0] == b"E":

@@ -31,11 +31,11 @@ def main():
     while True:
         start_time = time.time()
 
-        # run_teleop()
-        try:
-            next(auto_generator)
-        except StopIteration:
-            drivetrain.arcade_drive(0.0, 0.0)
+        run_teleop()
+        # try:
+        #     next(auto_generator)
+        # except StopIteration:
+        #     drivetrain.arcade_drive(0.0, 0.0)
 
         # Always update core subsystems and pose estimation
         drivetrain.periodic()
