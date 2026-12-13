@@ -58,5 +58,6 @@ def get_csv_autonomous(filename="waypoints.csv"):
 
 def get_autonomous():
     """Returns a generator for autonomous behavior."""
+    # yield from get_csv_autonomous("straight.csv")
     yield from get_csv_autonomous("waypoints.csv")
     

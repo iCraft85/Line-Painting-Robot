@@ -46,7 +46,7 @@ class DrivetrainSimIO(DrivetrainIO):
 
 
 class DrivetrainHardwareIO(DrivetrainIO):
-    def __init__(self, port, wheel_radius, ticks_per_rev=135, log_file="velocity_log.csv"):
+    def __init__(self, port, wheel_radius, ticks_per_rev=225, log_file="velocity_log.csv"):
         self.wheel_radius = wheel_radius
         self.meters_per_tick = 2 * math.pi * wheel_radius / ticks_per_rev
 
