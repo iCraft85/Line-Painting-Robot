@@ -95,3 +95,47 @@ def camera_mount_transform(x, y, z, roll=0.0, pitch=0.0, yaw=0.0):
     """
     T_chassis_body = pose_to_transform(x, y, z, roll, pitch, yaw)
     return T_chassis_body @ make_transform(R_BODY_OPTICAL, [0.0, 0.0, 0.0])
+
+
+def jacobian(fun, x, r0, eps=1e-6):
+    """d fun / d x by forward differences, or None if fun is invalid near x."""
+    J = np.empty((r0.size, x.size))
+    for k in range(x.size):
+        step = np.zeros(x.size)
+        step[k] = eps
+        rk = fun(x + step)
+        if rk is None:
+            return None
+        J[:, k] = (rk - r0) / eps
+    return J
+
+
+def least_squares(fun, x0, max_iters=30):
+    """Levenberg-Marquardt: minimize |fun(x)|^2.
+
+    fun(x) returns a 1-D residual array, or None if x is invalid (e.g. a point behind a camera).
+    Returns (x, residuals, jacobian at x). jacobian is None if it could not be evaluated.
+    """
+    x = np.asarray(x0, dtype=float)
+    r = fun(x)
+    if r is None:
+        return x, None, None
+    cost, lam = r @ r, 1e-3
+    for _ in range(max_iters):
+        J = jacobian(fun, x, r)
+        if J is None:
+            return x, r, None
+        A, g = J.T @ J, J.T @ r
+        improved = False
+        while lam < 1e8:
+            step = -np.linalg.solve(A + lam * np.diag(np.diag(A) + 1e-12), g)
+            rc = fun(x + step)
+            if rc is not None and rc @ rc < cost:
+                x, r, cost = x + step, rc, rc @ rc
+                lam = max(lam / 10, 1e-12)
+                improved = True
+                break
+            lam *= 10
+        if not improved or np.abs(step).max() < 1e-7:   # 0.1 um / 0.1 urad: converged
+            break
+    return x, r, jacobian(fun, x, r)

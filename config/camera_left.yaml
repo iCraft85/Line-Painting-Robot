@@ -1,18 +1,14 @@
-device:
-  linux: /dev/v4l/by-path/platform-fd500000.pcie-pci-0000:01:00.0-usb-0:1.2:1.0-video-index0  # USB port on the Pi
-  windows: 1  # DirectShow index on the laptop
+device: {linux: '/dev/v4l/by-path/platform-fd500000.pcie-pci-0000:01:00.0-usb-0:1.2:1.0-video-index0',
+  windows: 2}
 fourcc: MJPG
 fps: 60
-controls:  # v4l2 controls, Pi only (v4l2-ctl --list-ctrls)
-  auto_exposure: 1  # manual
-  exposure_time_absolute: 60  # units of 100 us -> 6 ms
-  gain: 30
-dshow_exposure: -8  # laptop only, ~1/256 s
+controls: {auto_exposure: 1, exposure_time_absolute: 60, gain: 30}
+dshow_exposure: -8
 resolution: [640, 480]
 camera_matrix:
-- [446.2611023833745, 0.0, 335.6033211725677]
-- [0.0, 438.50195109113963, 227.74686960984494]
+- [455.8203533784144, 0.0, 334.0592655299351]
+- [0.0, 451.78359811338805, 226.23859433065346]
 - [0.0, 0.0, 1.0]
-distortion: [0.34596222185564574, -0.6022188648127318, -0.00041057288833941396, 0.0006396707476331124,
-  0.0]
-rms: 0.43671027448324934
+distortion: [0.3994387735459495, -1.1108451575755922, 0.0005672320979731989, -0.0013885813752558469,
+  0.8638792997964617]
+rms: 0.5009690459236009

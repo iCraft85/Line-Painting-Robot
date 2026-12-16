@@ -5,3 +5,5 @@ pyserial
 pyyaml
 matplotlib
 pytest
+simple-pid
+pygame

@@ -1,4 +1,6 @@
-"""Live front cameras: opens one camera, reads frames in a background thread, and hands out
+"""Front cameras: live capture (Camera) and the calibration + mount model (CameraModel).
+
+Camera opens one camera, reads frames in a background thread, and hands out
 the newest frame as a CameraFrame.
 
 Settings come from config/camera_<id>.yaml:
@@ -15,13 +17,82 @@ import threading
 import time
 from pathlib import Path
 
+from dataclasses import dataclass
+
 import cv2
+import numpy as np
 import yaml
 
-from robot.interfaces import CameraFrame
+from robot.geometry import camera_mount_transform
 
 ON_WINDOWS = platform.system() == "Windows"
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
+MOUNT_KEYS = ("x", "y", "z", "roll", "pitch", "yaw")
+
+
+@dataclass(frozen=True, eq=False)
+class CameraFrame:
+    """One raw (not undistorted) grayscale image. t is capture time on time.monotonic()."""
+
+    t: float
+    camera_id: str
+    image: np.ndarray
+
+
+@dataclass(frozen=True, eq=False)
+class CameraModel:
+    """Intrinsics, distortion, image size and mount pose for one camera.
+
+    T_chassis_cam is the camera optical frame (OpenCV: x right, y down, z out of the lens)
+    in the chassis frame.
+    """
+
+    camera_id: str
+    K: np.ndarray
+    dist: np.ndarray
+    width: int
+    height: int
+    T_chassis_cam: np.ndarray
+
+    @classmethod
+    def from_yaml(cls, camera_id, intrinsics_path, mount):
+        """Build from a calibrated camera YAML and a mount dict (x, y, z, roll, pitch, yaw)."""
+        missing = [k for k in MOUNT_KEYS if mount.get(k) is None]
+        if missing:
+            raise ValueError(f"{camera_id} camera mount is missing {missing}")
+        calib = yaml.safe_load(Path(intrinsics_path).read_text())
+        width, height = calib["resolution"]
+        T = camera_mount_transform(*(float(mount[k]) for k in MOUNT_KEYS))
+        return cls(camera_id, np.array(calib["camera_matrix"], dtype=float),
+                   np.array(calib["distortion"], dtype=float), int(width), int(height), T)
+
+    def project_pinhole(self, pts_cam):
+        """Project camera-frame points (N, 3) to pixels (N, 2), ignoring distortion."""
+        uv = pts_cam[:, :2] / pts_cam[:, 2:3]
+        return uv @ self.K[:2, :2].T + self.K[:2, 2]
+
+    def project(self, pts_cam):
+        """Project camera-frame points (N, 3) to raw (distorted) pixels (N, 2)."""
+        zero = np.zeros(3)
+        px, _ = cv2.projectPoints(pts_cam.astype(np.float64), zero, zero, self.K, self.dist)
+        return px.reshape(-1, 2)
+
+    def in_image(self, px):
+        """True if every pixel (N, 2) lies inside the image."""
+        u, v = px[:, 0], px[:, 1]
+        return bool(((u >= 0) & (u < self.width) & (v >= 0) & (v < self.height)).all())
+
+
+def load_models(mounts_path):
+    """{"left": CameraModel, "right": CameraModel} from config/camera_*.yaml plus a mounts file.
+
+    The mounts file is config/robot.yaml (keys left_camera_mount, right_camera_mount)
+    or config/sim/camera_mounts.yaml (keys left, right).
+    """
+    mounts = yaml.safe_load(Path(mounts_path).read_text())
+    return {c: CameraModel.from_yaml(c, CONFIG_DIR / f"camera_{c}.yaml",
+                                     mounts.get(f"{c}_camera_mount") or mounts[c])
+            for c in ("left", "right")}
 
 
 class Camera:
@@ -61,6 +132,13 @@ class Camera:
                 self._frame = CameraFrame(t, self.camera_id, gray)
                 self._count += 1
 
+    def set_exposure(self, value):
+        """Change exposure while running (Pi only): v4l2 units of 100 us. Returns an error message,
+        or None. Not saved: put it in the camera YAML to keep it."""
+        if ON_WINDOWS:   # DirectShow uses a different scale (log2 seconds), and isn't thread safe
+            return "the exposure sliders only work on the Pi; on Windows set dshow_exposure in the camera YAML"
+        return _apply_v4l2_controls(self.config["device"]["linux"], {"exposure_time_absolute": int(value)})
+
     def latest(self):
         """Newest frame, or None if nothing has arrived yet."""
         with self._lock:
@@ -99,7 +177,18 @@ def _open(config):
     backend = cv2.CAP_DSHOW if ON_WINDOWS else cv2.CAP_V4L2
     cap = cv2.VideoCapture(device, backend)
     if not cap.isOpened():
-        raise RuntimeError(f"could not open camera {device}")
+        msg = f"could not open camera {device}"
+        if isinstance(device, str) and not Path(device).exists():
+            by_path = Path("/dev/v4l/by-path")
+            plugged = sorted(p.name for p in by_path.glob("*video-index0")) if by_path.exists() else []
+            msg += ("\n  that USB port has no camera: is the cable loose, or moved to another port?"
+                    "\n  cameras plugged in now:" + "".join(f"\n    /dev/v4l/by-path/{n}" for n in plugged)
+                    + ("" if plugged else " none")
+                    + "\n  plug it back into its old port, or put the right path under device: linux:"
+                    " in config/camera_<left|right>.yaml")
+        else:
+            msg += " (another program using it? check with: fuser /dev/video*)"
+        raise RuntimeError(msg)
 
     width, height = config["resolution"]
     cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*config["fourcc"]))
@@ -125,9 +214,17 @@ def _apply_v4l2_controls(device, controls):
     if not controls:
         return
     arg = ",".join(f"{k}={v}" for k, v in controls.items())
-    result = subprocess.run(["v4l2-ctl", "-d", device, "-c", arg], capture_output=True, text=True)
+    try:
+        result = subprocess.run(["v4l2-ctl", "-d", device, "-c", arg], capture_output=True, text=True)
+    except FileNotFoundError:
+        msg = "v4l2-ctl not found, exposure not set: sudo apt install v4l-utils"
+        print(msg)
+        return msg
     if result.returncode:
-        print(f"v4l2-ctl failed on {device}: {result.stderr.strip()}")
+        msg = f"v4l2-ctl failed on {device}: {result.stderr.strip()}"
+        print(msg)
+        return msg
+    return None
 
 
 def _apply_dshow_exposure(cap, exposure):

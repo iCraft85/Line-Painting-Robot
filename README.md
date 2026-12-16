@@ -2,53 +2,53 @@
 
 Autonomous robot that paints a road-style arrow in a 4 m x 4 m field. Localization fuses AprilTag detections from two front cameras with wheel encoder odometry. See `docs/SPEC.md` for requirements.
 
-Single Python application on the Raspberry Pi. Every module also runs on a laptop against recorded data (replay mode).
+Single Python application on the Raspberry Pi. Run it from the `robot/` folder with `python main.py`; set `IS_REAL_ROBOT = False` to run against simulated cameras and drivetrain.
 
 ## Layout
 
 ```
 robot/
-    interfaces.py      Shared message types
+    main.py            Main loop: drivetrain, pose estimator, mission
+    mission.py         Teleop and autonomous routines
     geometry.py        Transform helpers (rotations, 4x4 poses)
-    main.py            Wires modules together, live or replay
-    odometry.py        Encoder counts -> relative motion
     subsystems/
         drivetrain/        Drivetrain with real (serial) and sim IO
     vision/
-        camera.py          Images and capture timestamps (live or replay)
-        camera_model.py    Intrinsics + mount pose; projects camera-frame points to pixels
-        tag_map.py         Tag poses from YAML -> world corner coordinates
-        tag_localizer.py   Images from both cameras -> absolute chassis pose
+        camera.py          Live capture (Camera) + intrinsics and mount pose (CameraModel)
+        tag_detector.py    Background AprilTag detection on both cameras
+        tag_map.py         Tag poses, built at startup by mapping what the robot sees
+        tag_localizer.py   Tag detections -> absolute chassis pose
     estimation/
-        localization.py    Planar EKF: encoder motion + tag pose -> estimated pose
-    control/
-        controller.py      Estimated nozzle pose + path -> commands
-        mission.py         States: idle, positioning, painting, paused, fault
-    replay/
-        replay.py          Feeds recordings through the live interfaces
+        pose_estimator.py  Odometry-only estimate used by main.py (Mason's)
+        localization.py    Startup survey + EKF fusing odometry/gyro with tag fixes (not wired into main.py yet)
+        arduino_io.py      Reads gyro and encoder lines from the Arduino, reconnects if unplugged
     sim/
-        synthetic_camera.py  Robot pose -> simulated tag corner pixels
+        synthetic_camera.py  Robot pose -> simulated tag detections
         viewer.py            Interactive top-down + camera view (python -m robot.sim.viewer)
-        accuracy_map.py      Predicted tag-only error across the field (python -m robot.sim.accuracy_map)
+    debug/
 config/
-    robot.yaml         Wheel radius, wheel base, encoder CPR, nozzle offset, camera mounts
-    tags.yaml          Tag family, size, world pose of each tag
-    camera_left.yaml   Left camera intrinsics
-    camera_right.yaml  Right camera intrinsics
-    localization.yaml  EKF noise and tag rejection limits
-    controller.yaml    Speed limits, path following and spray tolerances
-    hardware.yaml      Serial port, baud rate, command timeout
-    sim/
-        tags_placeholder.yaml  Fake 16-tag layout for simulation
-        camera_mounts.yaml     Placeholder camera mount poses for simulation
-docs/
-    SPEC.md
-    serial_protocol.md
-    coordinate_frames.md
-recordings/            Logged runs; large files stay out of git
+    robot.yaml         Wheel and camera mount geometry
+    tags.yaml          Tag family and printed size
+    camera_left.yaml   Left camera device, exposure, intrinsics
+    camera_right.yaml  Right camera device, exposure, intrinsics
+    localization.yaml  Survey length, mapping limits, EKF noise
+    sim/               Fake tag layout and camera mounts for simulation
 tests/
-tools/                 Calibration, recording, plotting scripts
+    test_localization.py
+tools/
+    calibrate.py       Checkerboard capture and intrinsics solve
+    tag_test.py        Live tag detection with distance and yaw readout
+    localization_test.py  Bench test: live pose, map and camera views (--preview), drive from the page (--drive), log (--log)
+    imu_check.py       Gyro sign and drift check
 ```
+
+## Localization
+
+The world frame is wherever the robot starts. At startup it sits still for `survey_loops`
+cycles and records every tag it sees relative to itself, then tracks with an EKF. Tags first
+seen mid-run are added once the pose is well known. Tag positions are never measured, so the
+tags can be moved between runs. Start the robot with a few tags in view, ideally within
+about 2.5 m.
 
 ## Cameras
 
@@ -58,22 +58,10 @@ Two cameras at the front-left and front-right corners of the chassis, angled inw
 
 - Units: meters, seconds, radians.
 - Timestamps: one monotonic clock on the Pi. Image timestamps are capture time.
-- World frame: right-handed, z up. Origin and axes defined in `tags.yaml`.
+- World frame: right-handed, z up. Origin and axes are the chassis pose at startup.
 - Chassis frame: origin at drive axle midpoint, +x forward, +y left, z up.
 - Heading: chassis +x from world +x, CCW positive, wrapped to (-pi, pi].
 - Nozzle pose: chassis pose plus `nozzle_offset`.
-
-## Interfaces
-
-| Message        | Fields                                                                                      | Producer      | Consumer            |
-| -------------- | ------------------------------------------------------------------------------------------- | ------------- | ------------------- |
-| EncoderReading | t, left_count, right_count                                                                  | hardware      | localization        |
-| CameraFrame    | t (capture), camera_id (left/right), image (raw grayscale uint8)                            | camera        | tag_localizer       |
-| TagPose        | t (capture), x, y, heading, covariance 3x3, tag_ids, num_corners, reprojection_error (px)   | tag_localizer | localization        |
-| RobotState     | t, x, y, heading, speed, turn_rate, covariance 5x5                                          | localization  | controller, mission |
-| ControlCommand | t, left_wheel_target, right_wheel_target, spray_enabled                                     | controller    | hardware            |
-
-Wheel targets are in rad/s. Messages validate their fields on construction and raise `ValueError` on bad input (see `robot/interfaces.py`).
 
 ## Development Order
 
@@ -86,6 +74,8 @@ Wheel targets are in rad/s. Messages validate their fields on construction and r
 7. Operator UI.
 
 ## Setup
+
+On the Pi, also install `v4l-utils` (camera exposure settings): `sudo apt install v4l-utils`.
 
 ```
 python -m venv .venv

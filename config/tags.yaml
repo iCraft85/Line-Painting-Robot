@@ -1,13 +1,5 @@
-# AprilTag map. Tag poses define the world frame. Units: meters, radians.
+# AprilTags. Tag positions are not configured: the robot maps them at startup
+# (see robot/vision/tag_map.py). Only the printed size matters.
 
 family: tag36h11
-tag_size:                # Black border edge length (m)
-
-tags: []                 # One entry per tag placed in the world
-# Example:
-# tags:
-#   - id: 0
-#     x: 0.0
-#     y: 0.0
-#     z: 0.0
-#     yaw: 0.0
+tag_size: 0.156          # Black square edge (m), measured 156 mm on 2026-12-13

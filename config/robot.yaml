@@ -1,27 +1,31 @@
 # Robot geometry. Units: meters, radians.
 
-wheel_radius:            # Drive wheel radius (m)
-wheel_base:              # Distance between drive wheel contact points (m)
-encoder_counts_per_rev:  # Encoder counts per wheel revolution
+wheel_radius: 0.125 # Effective drive wheel radius (m), calibrated 2026-12-13 from 3 drive tests (tape vs encoders)
+                     # (0.119, 0.121-0.127, 0.125). The wheel is 10 in (0.127 m radius); rolling radius is a
+                     # little smaller (tire squash on carpet). Re-check with forward 2 m: tape should read 2.00 m.
+                     # Drivetrain.WHEEL_RADIUS (Mason's code) still uses 0.1.
+wheel_base: 0.61 # Distance between drive wheel contact points (m). Same as Drivetrain.track_width
+encoder_counts_per_rev: 225 # Encoder counts per wheel revolution (new gear ratio). Same as DrivetrainHardwareIO
 
-nozzle_offset:           # Nozzle position in chassis frame (m)
-  x:
-  y:
+nozzle_offset: # Spray nozzle position in chassis frame (m): x forward of the wheel axle, y left of centre
+  x: 0.0     # beside the axle. MEASURE: + if the can is ahead of the wheel centres, - if behind
+  y: -0.38   # 5-10 cm right of the right wheel (wheel at -0.305). MEASURE from the robot's centre line
 
 # Camera poses in chassis frame (m, rad). Both cameras sit on the front
 # corners of the frame and face inward toward each other.
-left_camera_mount:       # Front left corner, yaw negative (facing right)
-  x:
-  y:
-  z:
-  roll:
-  pitch:
-  yaw:
+left_camera_mount: # Front left, yaw negative (facing right). Remounted 2026-12-13 at 6 deg inward;
+                   # position measured by hand. tools/calibrate_mounts.py --write refines it.
+  x: 0.178 # 7 in ahead of the drive wheel axle
+  y: 0.14 # left of the centre line
+  z: 0.19 # lens centre above the floor
+  roll: -0.0352     # -2.02 deg, measured by calibrate_mounts.py
+  pitch: 0.0389     # +2.23 deg, measured by calibrate_mounts.py
+  yaw: -0.1047 # -6 deg, inward (looks right)
 
-right_camera_mount:      # Front right corner, yaw positive (facing left)
-  x:
-  y:
-  z:
-  roll:
-  pitch:
-  yaw:
+right_camera_mount: # Front right, yaw positive (facing left). Remounted 2026-12-13 at 6 deg inward.
+  x: 0.1622     # 16.2 cm, measured by calibrate_mounts.py
+  y: -0.1360     # -13.6 cm, measured by calibrate_mounts.py
+  z: 0.1907     # 19.1 cm, measured by calibrate_mounts.py
+  roll: -0.0146     # -0.84 deg, measured by calibrate_mounts.py
+  pitch: 0.0311     # +1.78 deg, measured by calibrate_mounts.py
+  yaw: 0.1554     # +8.91 deg, measured by calibrate_mounts.py

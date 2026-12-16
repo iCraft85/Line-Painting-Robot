@@ -11,13 +11,12 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-import yaml
 from matplotlib.patches import Polygon
 from matplotlib.widgets import Slider
 
 from robot.geometry import pose_to_transform, transform_points, wrap_angle
 from robot.sim.synthetic_camera import SyntheticCamera
-from robot.vision.camera_model import CameraModel
+from robot.vision.camera import load_models
 from robot.vision.tag_localizer import TagLocalizer
 from robot.vision.tag_map import TagMap
 
@@ -30,10 +29,8 @@ COLORS = {"left": "tab:blue", "right": "tab:orange", "both": "tab:green", None: 
 
 def load_cameras(noise_px=0.0):
     tag_map = TagMap.from_yaml(ROOT / "config/sim/tags_placeholder.yaml")
-    mounts = yaml.safe_load((ROOT / "config/sim/camera_mounts.yaml").read_text())
-    cams = {c: SyntheticCamera(CameraModel.from_yaml(c, ROOT / f"config/camera_{c}.yaml", mounts[c]),
-                               tag_map, noise_px=noise_px)
-            for c in ("left", "right")}
+    models = load_models(ROOT / "config/sim/camera_mounts.yaml")
+    cams = {c: SyntheticCamera(m, tag_map, noise_px=noise_px) for c, m in models.items()}
     return tag_map, cams
 
 

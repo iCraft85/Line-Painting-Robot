@@ -1,26 +1,55 @@
 """Tag localizer: tag corner detections -> absolute chassis pose.
 
 Two solvers:
-    solve_single: one tag in one camera via cv2.solvePnP. Fast but noisy,
-        mainly in heading and range.
+    solve_single: one tag in one camera via IPPE. Returns both mirror solutions,
+        since a small or far tag fits two poses almost equally well.
     localize: every corner of every tag in both cameras, fit jointly over the
         planar pose (x, y, heading) by minimizing pixel reprojection error.
-        Uses the best single-tag solution as the starting guess.
+        Starts from the single-tag solutions. If the two best fits are about as
+        good (one far tag), picks the one closer to the prior (the EKF prediction).
 
 Frame chain (see robot/geometry.py for naming):
     T_world_chassis = T_world_cam @ T_cam_chassis
 """
 
 import math
+from dataclasses import dataclass
 
-import cv2
 import numpy as np
 
-from robot.geometry import invert, make_transform, pose_to_transform, to_planar, transform_points, wrap_angle
-from robot.interfaces import TagPose
+from robot.geometry import invert, least_squares, pose_to_transform, to_planar, transform_points, wrap_angle
+from robot.vision.tag_map import tag_candidates
 
 MIN_DEPTH = 1e-3     # m; candidate poses that put a tag behind a camera are rejected
-REFINE_CRITERIA = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_COUNT, 100, 1e-12)
+AMBIGUITY = 2.0      # second-best fit within this factor of the best cost counts as ambiguous
+
+
+@dataclass(frozen=True, eq=False)
+class TagDetection:
+    """One tag in one camera image.
+
+    corners: raw (distorted) pixels, shape (4, 2), pupil-apriltags order.
+    t: capture time on time.monotonic().
+    """
+
+    t: float
+    camera_id: str
+    tag_id: int
+    corners: np.ndarray
+
+
+@dataclass(frozen=True, eq=False)
+class TagPose:
+    """Chassis pose (world frame) from the tags seen, with its 3x3 covariance over (x, y, heading)."""
+
+    t: float
+    x: float
+    y: float
+    heading: float
+    covariance: np.ndarray
+    tag_ids: tuple
+    num_corners: int
+    reprojection_error: float   # RMS, px
 
 
 class TagLocalizer:
@@ -43,44 +72,59 @@ class TagLocalizer:
     # Stage A: single tag
 
     def solve_single(self, det):
-        """(x, y, heading) array from one detection, or None if solvePnP fails."""
-        model = self.cameras[det.camera_id]
-        obj = self.tag_map.corners(det.tag_id)
-        img = det.corners.astype(np.float64)
-        # IPPE is the closed-form solver for a flat square; it works on undistorted
-        # points, which OpenCV only approximates, so polish with an LM step on raw pixels.
-        ok, rvec, tvec = cv2.solvePnP(obj, img, model.K, model.dist, flags=cv2.SOLVEPNP_IPPE)
-        if not ok:
-            return None
-        rvec, tvec = cv2.solvePnPRefineLM(obj, img, model.K, model.dist, rvec, tvec, REFINE_CRITERIA)
-        R, _ = cv2.Rodrigues(rvec)
-        T_cam_world = make_transform(R, tvec.ravel())
-        T_world_chassis = invert(T_cam_world) @ self._T_cam_chassis[det.camera_id]
-        return np.array(to_planar(T_world_chassis))
+        """Candidate (x, y, heading) arrays from one detection of a mapped tag, best fit first."""
+        T_cam_chassis = self._T_cam_chassis[det.camera_id]
+        return [np.array(to_planar(self.tag_map.transform(det.tag_id) @ invert(T) @ T_cam_chassis))
+                for T in tag_candidates(det.corners, self.cameras[det.camera_id], self.tag_map.tag_size)]
 
     # Stage B: all tags, both cameras
 
-    def localize(self, detections, t=None):
-        """TagPose from all detections, or None if nothing usable was seen."""
+    def localize(self, detections, t=None, prior=None):
+        """TagPose from all detections of mapped tags, or None if nothing usable was seen.
+
+        prior: expected (x, y, heading), used only to choose between two equally good fits.
+        """
+        detections = [d for d in detections if d.tag_id in self.tag_map]
         if not detections:
             return None
         groups = self._group(detections)
+        fun = lambda pose: self._residuals(pose, groups)
 
-        # Start from whichever single-tag solution best explains every corner.
-        start, start_cost = None, math.inf
+        # Rank every single-tag solution by how well it explains all corners.
+        starts = []
+        if prior is not None:   # the current estimate is usually the closest start
+            r = fun(np.asarray(prior, dtype=float))
+            if r is not None:
+                starts.append((r @ r, np.asarray(prior, dtype=float)))
         for det in detections:
-            guess = self.solve_single(det)
-            if guess is None:
-                continue
-            r = self._residuals(guess, groups)
-            if r is not None and r @ r < start_cost:
-                start, start_cost = guess, r @ r
-        if start is None:
-            return None
+            for guess in self.solve_single(det):
+                r = fun(guess)
+                if r is not None:
+                    starts.append((r @ r, guess))
+        starts.sort(key=lambda s: s[0])
 
-        pose, r, J = self._refine(start, groups)
-        if J is None:
+        # Refine starts until two different poses are found (the mirror pair, if there is one).
+        # A mirror pose only fits one flat tag seen by one camera; with more than that, the best
+        # start's fit is enough (and saves most of the time on the Pi).
+        wanted = 2 if len(detections) == 1 else 1
+        fits = []
+        for _, guess in starts[:6]:
+            if len(fits) == wanted:
+                break
+            if any(_same_pose(guess, f[1]) for f in fits):
+                continue
+            pose, r, J = least_squares(fun, guess, self.max_iters)
+            if J is None or not (np.isfinite(r).all() and np.isfinite(J).all()):
+                continue
+            if any(_same_pose(pose, f[1]) for f in fits):
+                continue
+            fits.append((r @ r, pose, r, J))
+        if not fits:
             return None
+        fits.sort(key=lambda f: f[0])
+        cost, pose, r, J = fits[0]
+        if prior is not None and len(fits) == 2 and fits[1][0] < AMBIGUITY * fits[0][0]:
+            cost, pose, r, J = min(fits, key=lambda f: _pose_distance(f[1], prior))
 
         cov = self.pixel_sigma ** 2 * np.linalg.pinv(J.T @ J)
         cov = (cov + cov.T) / 2
@@ -95,22 +139,6 @@ class TagLocalizer:
             num_corners=4 * len(detections),
             reprojection_error=float(np.sqrt(np.mean(per_corner ** 2))),
         )
-
-    def predicted_covariance(self, detections, pose):
-        """3x3 covariance the joint fit would report at a known pose. None if unusable.
-
-        Used by the accuracy map: it needs only noise-free detections and the true pose.
-        """
-        if not detections:
-            return None
-        groups = self._group(detections)
-        pose = np.asarray(pose, dtype=float)
-        r = self._residuals(pose, groups)
-        J = None if r is None else self._jacobian(pose, groups, r)
-        if J is None:
-            return None
-        cov = self.pixel_sigma ** 2 * np.linalg.pinv(J.T @ J)
-        return (cov + cov.T) / 2
 
     def _group(self, detections):
         """camera_id -> (world corners (N, 3), pixels (N, 2)) stacked over that camera's tags."""
@@ -134,40 +162,11 @@ class TagLocalizer:
             res.append((self.cameras[cam_id].project(pts_cam) - img).ravel())
         return np.concatenate(res)
 
-    def _jacobian(self, pose, groups, r0, eps=1e-6):
-        """d(residuals)/d(x, y, heading) by forward differences."""
-        J = np.empty((r0.size, 3))
-        for k in range(3):
-            step = np.zeros(3)
-            step[k] = eps
-            rk = self._residuals(pose + step, groups)
-            if rk is None:
-                return None
-            J[:, k] = (rk - r0) / eps
-        return J
 
-    def _refine(self, pose, groups):
-        """Levenberg-Marquardt over (x, y, heading). Returns pose, residuals, Jacobian."""
-        pose = np.asarray(pose, dtype=float)
-        r = self._residuals(pose, groups)
-        cost = r @ r
-        lam = 1e-3
-        for _ in range(self.max_iters):
-            J = self._jacobian(pose, groups, r)
-            if J is None:
-                return pose, r, None
-            A, g = J.T @ J, J.T @ r
-            improved = False
-            while lam < 1e8:
-                step = -np.linalg.solve(A + lam * np.diag(np.diag(A) + 1e-12), g)
-                cand = pose + step
-                rc = self._residuals(cand, groups)
-                if rc is not None and rc @ rc < cost:
-                    pose, r, cost = cand, rc, rc @ rc
-                    lam = max(lam / 10, 1e-12)
-                    improved = True
-                    break
-                lam *= 10
-            if not improved or np.abs(step).max() < 1e-10:
-                break
-        return pose, r, self._jacobian(pose, groups, r)
+def _pose_distance(a, b):
+    """Planar pose difference, with 1 rad of heading counted as 1 m."""
+    return math.hypot(a[0] - b[0], a[1] - b[1]) + abs(wrap_angle(a[2] - b[2]))
+
+
+def _same_pose(a, b):
+    return math.hypot(a[0] - b[0], a[1] - b[1]) < 0.05 and abs(wrap_angle(a[2] - b[2])) < math.radians(2)

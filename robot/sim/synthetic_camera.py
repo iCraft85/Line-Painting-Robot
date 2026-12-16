@@ -9,10 +9,12 @@ For each camera and tag the pipeline is:
     5. Drop tags too small for the detector, then add pixel noise.
 """
 
+import time
+
 import numpy as np
 
-from robot.geometry import invert, pose_to_transform, transform_points
-from robot.interfaces import TagDetection
+from robot.geometry import invert, pose_to_transform, to_planar, transform_points
+from robot.vision.tag_localizer import TagDetection
 
 
 class SyntheticCamera:
@@ -69,3 +71,24 @@ class SyntheticCamera:
 def detect_all(cameras, x, y, heading, t=0.0):
     """Detections from every camera, concatenated."""
     return [d for cam in cameras for d in cam.detect(x, y, heading, t)]
+
+
+class SimTagSource:
+    """Stands in for TagDetector in simulation.
+
+    pose() returns the true (x, y, heading) in the frame where the robot started.
+    start = (x, y, heading) places that frame in the sim field.
+    """
+
+    def __init__(self, cameras, pose, start=(1.0, 1.0, 0.8)):
+        self.cameras = cameras
+        self.pose = pose
+        self.T_field_start = pose_to_transform(start[0], start[1], 0.0, yaw=start[2])
+
+    def poll(self):
+        x, y, heading = self.pose()
+        T = self.T_field_start @ pose_to_transform(x, y, 0.0, yaw=heading)
+        return detect_all(self.cameras, *to_planar(T), t=time.monotonic())
+
+    def close(self):
+        pass
