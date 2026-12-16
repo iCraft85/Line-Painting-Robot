@@ -1,11 +1,12 @@
 from subsystems.drivetrain import Drivetrain
 
+
 class PoseEstimator:
     _instance = None
 
     def __init__(self):
         if PoseEstimator._instance is not None:
-            raise Exception("PoseEstimator is a Singleton! Use PoseEstimator.get_instance()")
+            raise Exception("Use PoseEstimator.get_instance() to access the singleton instance.")
 
         PoseEstimator._instance = self
         self.x = 0.0
@@ -32,7 +33,6 @@ class PoseEstimator:
         self.x = odometry_estimate['x']
         self.y = odometry_estimate['y']
         self.theta = odometry_estimate['theta']
-        pass
 
     def get_pose(self) -> dict:
         """Return the current estimated pose based on vision and odometry data.

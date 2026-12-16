@@ -1,29 +1,25 @@
-import pygame
-import math
-import os
 import csv
+import os
 
+import pygame
 from subsystems.drivetrain import Drivetrain
 
-# Track whether pygame has been initialized so we only do it once
-_pygame_initialized = False
 
 def run_teleop():
     """Reads WASD keyboard inputs and commands the drivetrain."""
 
-    # Get continuous state of all keyboard keys
     keys = pygame.key.get_pressed()
 
     forward = 0.0
     rotation = 0.0
 
-    # W / S for forward and reverse throttle
+    # W / S for forward and reverse
     if keys[pygame.K_w]:
         forward += 1.0
     if keys[pygame.K_s]:
         forward -= 1.0
 
-    # A / D for turning rotation
+    # A / D for turning
     if keys[pygame.K_a]:
         rotation -= 1.0  # Turn left
     if keys[pygame.K_d]:
@@ -57,7 +53,7 @@ def get_csv_autonomous(filename="waypoints.csv"):
             yield from drivetrain.drive_to_point(target_x, target_y)
 
 def get_autonomous():
-    """Returns a generator for autonomous behavior."""
+    """Returns a yield loop with auto actions"""
     # yield from get_csv_autonomous("straight.csv")
     yield from get_csv_autonomous("waypoints.csv")
     
