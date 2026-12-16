@@ -1,9 +1,10 @@
+import csv
 import math
 import time
-import csv
 from abc import ABC, abstractmethod
 
 import serial
+
 
 class DrivetrainIO(ABC):
     @abstractmethod
@@ -38,6 +39,7 @@ class DrivetrainSimIO(DrivetrainIO):
         return (self.left_position, self.right_position)
 
     def update(self) -> None:
+        # Dummy simulation code. No inertia or sensor error
         dt = 0.02
         left_angular_velocity = self.left_velocity / self.wheel_radius
         right_angular_velocity = self.right_velocity / self.wheel_radius
@@ -123,7 +125,7 @@ class DrivetrainHardwareIO(DrivetrainIO):
                 self.measured_left_vel = float(fields[4])
                 self.measured_right_vel = float(fields[5])
 
-        # Write current step to CSV and flush so data isn't lost on Ctrl+C
+        # Log the commanded and measured velocities to CSV
         elapsed = time.time() - self.start_time
         self.csv_writer.writerow([
             f"{elapsed:.4f}",
