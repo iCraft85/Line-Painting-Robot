@@ -1,20 +1,16 @@
 # Localization tuning. Units: m, rad, px.
 
-survey_loops: 100          # Main-loop cycles (20 ms each) the robot sits still at startup mapping visible tags
+survey_loops: 100          # Cycles (20 ms each) the robot sits still at startup measuring the tags in view
 
 # A tag joins the map once its fitted position std is under map_max_tag_std and its yaw std
 # under map_max_tag_yaw_std. Far tags just need more sightings.
 map_max_tag_std: 0.02      # m
 map_max_tag_yaw_std: 0.09  # rad, about 5 deg
 map_min_edge_px: 12        # Ignore sightings smaller than this (detector corners get unreliable)
-map_max_pose_std: 0.05     # Collect sightings mid-run only while EKF position std is below this (m)
+map_max_pose_std: 0.05     # Collect sightings mid-run only while the position std is below this (m)
 map_max_heading_std: 0.035 # ... and heading std below this (rad, about 2 deg). A new tag inherits these errors.
 map_max_turn_rate: 0.25    # ... and not while turning faster than this (rad/s, about 14 deg/s)
 map_max_rms_px: 3.0        # Reject a tag fit whose sightings disagree by more than this (RMS px). 2.5 px is normal after calibrate_mounts.py
-
-gyro_timeout: 0.5          # Gyro counts as lost after this long without a reading (s)
-gyro_lost_heading_std: 0.03  # Extra heading noise per loop while the gyro is lost (rad)
-encoder_timeout: 0.5       # Encoders count as lost after this long without a reading (s)
 
 # Odometry noise, as the std it would reach after 1 m driven or 1 rad turned
 # (variance grows in proportion to distance). Lower the heading terms once the gyro is in use.
@@ -22,16 +18,10 @@ odom_xy_std: 0.03          # m after 1 m
 odom_heading_std_dist: 0.05  # rad after 1 m driven straight (about 3 deg)
 odom_heading_std_turn: 0.008 # rad per sqrt(rad) turned: the gyro read 360 deg spins within ~1 deg (2026-12-13).
                              # At 0.05 the heading counted as uncertain after ~30 deg of turning, which paused mapping.
-unsensed_xy_std: 0.0       # Per-loop motion nothing measures (m), used only while encoders aren't streaming
-unsensed_heading_std: 0.0  # Same, heading (rad)
-# Still detection from the IMU's acceleration: if no axis swung by more than still_accel_spread
-# over the last still_window_s, the robot isn't being moved, so unsensed motion drops to still_xy_std.
-still_accel_spread: 0.25   # m/s^2. Pushing or bumping the robot swings it by more
-still_window_s: 1.0        # s
-still_xy_std: 0.0005       # m per loop while still
+unsensed_heading_std: 0.002  # rad per loop, always
 
 pixel_sigma: 0.5           # Tag corner noise (px); scales the tag pose covariance
-tag_floor_xy: 0.08         # Minimum tag fix std in x and y (m). Was 0.03; a 360 deg spin on 2026-12-13 showed
+tag_floor_xy: 0.08         # When restarting from a single frame: minimum std in x and y (m). Was 0.03; a 360 deg spin on 2026-12-13 showed
                            # fixes scattered ~20 cm (lens calibration), so the estimate followed them around.
 tag_floor_heading: 0.06    # Minimum tag fix std in heading (rad), about 3.4 deg
 edge_margin_frac: 0.08     # Ignore tags with a corner this close to the image edge (fraction of the width/height),
@@ -42,16 +32,12 @@ reproj_tag_frac: 0.06      # ... or this fraction of the tag's width in px if la
 gate: 11.3                 # Reject tag fixes beyond this Mahalanobis^2 (99% for 3 dof)
 max_rejects: 15            # After this many rejections in a row, reset to the tag fix
 
-# Estimator. "smoother": sliding window over the last few seconds, fitted to raw tag corners
-# (robot/estimation/smoother.py). "ekf": the older per-frame tag fix fused in the EKF.
-estimator: smoother
+# Sliding window over the last few seconds, fitted to raw tag corners (robot/localization/smoother.py).
 smoother_pixel_sigma: 2.0  # px per corner. Above the detector's ~0.2 px: lens/mount calibration errors
                            # repeat frame to frame, so the window must not treat them as independent noise
 smoother_huber_k: 2.0      # corners missing by more than this many sigmas count less and less
 smoother_span_s: 2.0       # window length (s); older frames are folded into a prior
 smoother_max_nodes: 30     # at most this many frames in the window (CPU)
-freeze_map_after_localize: true   # lock the map when localize (360) finishes; reset map unlocks it
 smoother_xy_rw: 0.005      # m per sqrt(s): position may wander this much beyond odometry noise (slip, calibration)
 smoother_heading_rw: 0.005 # rad per sqrt(s), about 0.3 deg: gyro bias drift and the like
 smoother_gate_floor: [0.02, 0.0175]   # m, rad: added to the predicted uncertainty when gating new tags (with gate above)
-self_calibrate_mounts: true   # localize (360) also corrects each camera's mount (x, y, yaw) and uses it until restart

@@ -16,3 +16,6 @@ env/
 *.log
 logs/
 
+# Calibration shots
+calibration/left/
+calibration/right/

@@ -3,7 +3,8 @@
 #   powershell -ExecutionPolicy Bypass -File tools\deploy.ps1           # copy code
 #   powershell -ExecutionPolicy Bypass -File tools\deploy.ps1 -Setup    # copy, then create .venv and install requirements
 #
-# Then on the Pi:  cd ~/line-painting-robot && source .venv/bin/activate
+# Then on the Pi:  cd ~/line-painting-robot && source .venv/bin/activate && cd robot && python main.py
+# This replaces everything on the Pi, also calibration results in config/: copy those to the laptop first.
 
 param(
     [string]$Pi = "paint@192.168.16.246",

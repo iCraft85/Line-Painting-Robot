@@ -24,12 +24,11 @@ import time
 from pathlib import Path
 
 import numpy as np
-import yaml
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # make `robot` importable
-from robot.geometry import camera_mount_transform, invert, least_squares, transform_points
-from robot.vision.camera import CONFIG_DIR, load_models
-from robot.vision.tag_map import local_corners, tag_candidates, tag_params, tag_transform
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "robot"))  # make `localization` importable
+from localization.camera import CONFIG, TagDetector, load_config, load_models
+from localization.tags import (camera_mount_transform, invert, least_squares, local_corners, tag_candidates, tag_params,
+                           tag_transform, transform_points)
 
 SECONDS = 5.0
 KEYS = ("x", "y", "z", "roll", "pitch", "yaw")
@@ -86,7 +85,7 @@ def fit_mounts(dets, models, tag_size, left_mount, right_mount):
     for t in tags:
         best = None
         for T in tag_candidates(corners[(t, "left")], models["left"], tag_size):
-            params = tag_params(T_lc0 @ T)
+            params = tag_params(T_lc0 @ T)[:4]   # upright: without the lean
             pc = transform_points(T_rc0 @ tag_transform(*params), local)
             cost = (math.inf if (pc[:, 2] < 0.05).any()
                     else float(np.sum((models["right"].project(pc) - corners[(t, "right")]) ** 2)))
@@ -119,12 +118,9 @@ def write_mount(path, section, mount, keys):
 
 
 def main():
-    from robot.vision.tag_detector import TagDetector
-
-    models = load_models(CONFIG_DIR / "robot.yaml")
-    cfg = yaml.safe_load((CONFIG_DIR / "robot.yaml").read_text())
+    models, cfg = load_models(), load_config("robot")
     left_mount, mount = cfg["left_camera_mount"], cfg["right_camera_mount"]
-    tag_size = float(yaml.safe_load((CONFIG_DIR / "tags.yaml").read_text())["tag_size"])
+    tag_size = float(load_config("tags")["tag_size"])
     print("opening cameras...", flush=True)
     detector = TagDetector()
     print(f"hold still: collecting for {SECONDS:.0f} s", flush=True)
@@ -158,10 +154,9 @@ def main():
     if max(max(v) for v in after.values()) > 2.0:
         print("warning: corners still miss by over 2 px; check the tags stand upright and flat and the robot was still")
     if "--write" in sys.argv:
-        write_mount(CONFIG_DIR / "robot.yaml", "left_camera_mount", new_left, ("roll", "pitch"))
-        write_mount(CONFIG_DIR / "robot.yaml", "right_camera_mount", new, KEYS)
-        print("\nwrote config/robot.yaml. Copy both camera mounts into config/robot.yaml on the laptop")
-        print("too, or the next deploy will overwrite them.")
+        write_mount(CONFIG / "robot.yaml", "left_camera_mount", new_left, ("roll", "pitch"))
+        write_mount(CONFIG / "robot.yaml", "right_camera_mount", new, KEYS)
+        print("\nwrote config/robot.yaml. Copy it to the laptop too, or the next deploy overwrites it.")
     else:
         print("\nrun with --write to save it")
 

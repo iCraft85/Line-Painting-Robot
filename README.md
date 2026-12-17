@@ -1,84 +1,60 @@
 # Line Painting Robot
 
-Autonomous robot that paints a road-style arrow in a 4 m x 4 m field. Localization fuses AprilTag detections from two front cameras with wheel encoder odometry. See `docs/SPEC.md` for requirements.
+Mason's code drives the robot (`robot/`). `robot/localization/` tells it where it is: it takes the position from the
+encoders and gyro, corrects it with AprilTags seen by the two front cameras, and gives it back.
 
-Single Python application on the Raspberry Pi. Run it from the `robot/` folder with `python main.py`; set `IS_REAL_ROBOT = False` to run against simulated cameras and drivetrain.
+## Use the localization
 
-## Layout
+```python
+from localization import Localization
 
-```
-robot/
-    main.py            Main loop: drivetrain, pose estimator, mission
-    mission.py         Teleop and autonomous routines
-    geometry.py        Transform helpers (rotations, 4x4 poses)
-    subsystems/
-        drivetrain/        Drivetrain with real (serial) and sim IO
-    vision/
-        camera.py          Live capture (Camera) + intrinsics and mount pose (CameraModel)
-        tag_detector.py    Background AprilTag detection on both cameras
-        tag_map.py         Tag poses, built at startup by mapping what the robot sees
-        tag_localizer.py   Tag detections -> absolute chassis pose
-    estimation/
-        pose_estimator.py  Odometry-only estimate used by main.py (Mason's)
-        localization.py    Startup survey + EKF fusing odometry/gyro with tag fixes (not wired into main.py yet)
-        arduino_io.py      Reads gyro and encoder lines from the Arduino, reconnects if unplugged
-    sim/
-        synthetic_camera.py  Robot pose -> simulated tag detections
-        viewer.py            Interactive top-down + camera view (python -m robot.sim.viewer)
-    debug/
-config/
-    robot.yaml         Wheel and camera mount geometry
-    tags.yaml          Tag family and printed size
-    camera_left.yaml   Left camera device, exposure, intrinsics
-    camera_right.yaml  Right camera device, exposure, intrinsics
-    localization.yaml  Survey length, mapping limits, EKF noise
-    sim/               Fake tag layout and camera mounts for simulation
-tests/
-    test_localization.py
-tools/
-    calibrate.py       Checkerboard capture and intrinsics solve
-    tag_test.py        Live tag detection with distance and yaw readout
-    localization_test.py  Bench test: live pose, map and camera views (--preview), drive from the page (--drive), log (--log)
-    imu_check.py       Gyro sign and drift check
+localization = Localization(Drivetrain.WHEEL_RADIUS)              # once, at startup
+pose = localization.get_position(drivetrain.get_pose())           # every loop
+# {"x": 1.02, "y": -0.31, "theta": 0.52}
 ```
 
-## Localization
+- In: the odometry `{"x", "y", "theta"}` that `Drivetrain.get_pose()` already returns. Out: the same, corrected.
+- Metres and radians from where the robot started: x forward, y left, counter-clockwise positive.
+- The first line waits a few seconds while it measures the tags. Keep the robot still with at least one tag in view,
+  ideally several within 2.5 m. Tags can stand anywhere, but must not move while it runs.
+- `get_position()` returns at once. The cameras and the math run in the background.
 
-The world frame is wherever the robot starts. At startup it sits still for `survey_loops`
-cycles and records every tag it sees relative to itself, then tracks with an EKF. Tags first
-seen mid-run are added once the pose is well known. Tag positions are never measured, so the
-tags can be moved between runs. Start the robot with a few tags in view, ideally within
-about 2.5 m.
+In `robot/estimation/pose_estimator.py` that is:
 
-## Cameras
+```python
+from localization import Localization                              # top of the file
 
-Two cameras at the front-left and front-right corners of the chassis, angled inward. Both are used for AprilTag localization. Each has its own intrinsics file and mount pose in `robot.yaml`.
+self.localization = Localization(Drivetrain.WHEEL_RADIUS)         # end of __init__
 
-## Conventions
+def periodic(self):
+    pose = self.localization.get_position(Drivetrain.get_instance().get_pose())
+    self.x, self.y, self.theta = pose["x"], pose["y"], pose["theta"]
+```
 
-- Units: meters, seconds, radians.
-- Timestamps: one monotonic clock on the Pi. Image timestamps are capture time.
-- World frame: right-handed, z up. Origin and axes are the chassis pose at startup.
-- Chassis frame: origin at drive axle midpoint, +x forward, +y left, z up.
-- Heading: chassis +x from world +x, CCW positive, wrapped to (-pi, pi].
-- Nozzle pose: chassis pose plus `nozzle_offset`.
+`Drivetrain.drive_to_point` steers by `self.get_pose()`, which is the uncorrected odometry. To drive by the corrected
+position, use `PoseEstimator`'s pose there instead.
 
-## Development Order
+**Distances become real metres.** `Drivetrain.WHEEL_RADIUS` is 0.1, but the wheels roll like 0.125 m
+(`config/robot.yaml`), so the odometry reads 20% short. `get_position()` corrects for that, so a path driven by it
+comes out the size written in `waypoints.csv`, where today it comes out 1.25 times bigger.
 
-1. Calibrate both cameras.
-2. Tag-only localization, shown in an OpenCV window or plot.
-3. Encoder odometry.
-4. EKF fusion.
-5. Dry-run arrow path with spray disabled.
-6. Spray control.
-7. Operator UI.
+## Files
+
+| File | What it does |
+| --- | --- |
+| `robot/localization/localization.py` | `get_position()`, and the loop behind it |
+| `robot/localization/smoother.py` | Fits the last 2 s of motion to the tags seen |
+| `robot/localization/tags.py` | Works out where the tags are, and the robot from them |
+| `robot/localization/camera.py` | Cameras, lens model, tag detection |
+| `config/` | Camera calibration and mounts, tag size, tuning |
+| `tools/deploy.ps1` | Copy everything to the Pi (replaces what is there) |
+| `tools/calibrate.py left` | Lens calibration in a browser, if a lens was changed or refocused |
+| `tools/calibrate_mounts.py --write` | If a camera was bumped: robot still, 2-4 tags in both views |
 
 ## Setup
 
-On the Pi, also install `v4l-utils` (camera exposure settings): `sudo apt install v4l-utils`.
-
 ```
-python -m venv .venv
+python -m venv .venv                  # Python 3.12
 pip install -r requirements.txt
-python -m pytest
+sudo apt install v4l-utils            # on the Pi, for camera exposure
 ```

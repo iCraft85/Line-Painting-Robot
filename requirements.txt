@@ -3,7 +3,5 @@ opencv-python
 pupil-apriltags
 pyserial
 pyyaml
-matplotlib
-pytest
 simple-pid
 pygame
