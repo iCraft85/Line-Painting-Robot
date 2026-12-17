@@ -45,6 +45,7 @@ class Localization:
         self._rejects = 0
 
         self.seen = {}                   # (camera, tag id) -> newest detection, for the preview
+        self.preview, self.keys = preview, ("", 0.0)   # WASD keys held in the browser, and when
 
         self.tags = TagDetector()
         atexit.register(self.tags.close)

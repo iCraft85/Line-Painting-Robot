@@ -51,7 +51,7 @@ class TagNavigator(DrivetrainIO):
         self._thread.start()
         if not sim:
             try:
-                self.localization = Localization(radius)   # waits until a tag in view is measured
+                self.localization = Localization(radius, preview=True)   # waits until a tag in view is measured
             except BaseException:   # no camera, or Ctrl+C
                 self.close()
                 raise

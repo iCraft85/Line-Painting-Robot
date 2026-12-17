@@ -22,7 +22,9 @@ pose = localization.get_position(drivetrain.get_pose())           # every loop
 To watch it in a browser (map with tags and robot, left and right camera), open the address it prints:
 
 ```
-cd robot && python -m localization.preview             # on its own; move the robot by hand
+cd robot
+python -m localization.preview --drive     # drive with WASD in the browser, instead of main.py
+python -m localization.preview             # cameras only, move the robot by hand
 ```
 
 or inside the robot's program: `Localization(Drivetrain.WHEEL_RADIUS, preview=True)`. Only one program can use the cameras.

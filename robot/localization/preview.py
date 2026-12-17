@@ -1,11 +1,15 @@
 """Live preview in a browser: the robot and the tags on a map, next to the left and right camera.
 
-On its own, from the robot/ folder:      python -m localization.preview
-Inside the robot's program, which then keeps the cameras: Localization(wheel_radius, preview=True)
+From the robot/ folder:
+    python -m localization.preview --drive     drive with WASD in the browser (instead of main.py)
+    python -m localization.preview             cameras only, no Arduino; move the robot by hand
+Inside another program: Localization(wheel_radius, preview=True). WASD does nothing there.
 """
 
+import argparse
 import math
 import socket
+import sys
 import threading
 import time
 from collections import deque
@@ -14,8 +18,36 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import cv2
 import numpy as np
 
+FORWARD, TURN = 0.2, math.radians(35)   # WASD speeds: m/s, rad/s. Wheels can't run slower than about 0.12 m/s
+KEYS_EXPIRE_S = 0.4   # the page repeats held keys every 0.1 s; if that stops, so does the robot
+
 SIZE = 960   # map width and height (px), as tall as both camera pictures together
 GREEN, YELLOW, GRAY, WHITE, BLUE = (80, 220, 80), (0, 220, 255), (140, 140, 140), (235, 235, 235), (255, 170, 60)   # BGR
+
+
+PAGE = b"""<!DOCTYPE html><title>Robot preview</title>
+<body style="margin:0; background:#222">
+<img src="/live" style="width:100%; height:100vh; object-fit:contain">
+<script>
+const held = new Set();
+let busy = false, again = false;
+async function send() {
+  if (busy) { again = true; return; }       // one at a time, so a stop can't be overtaken
+  busy = true;
+  try { await fetch("/keys", {method: "POST", body: [...held].join("")}); } catch {}
+  busy = false;
+  if (again) { again = false; send(); }
+}
+function release() { if (held.size) { held.clear(); send(); } }
+const key = e => ({KeyW: "w", KeyA: "a", KeyS: "s", KeyD: "d"})[e.code];
+onkeydown = e => {
+  if (e.ctrlKey || e.metaKey || e.code == "Space") return release();
+  if (key(e) && !e.repeat) { held.add(key(e)); send(); }
+};
+onkeyup = e => { if (held.delete(key(e))) send(); };
+onblur = release;                           // key releases in another window are never seen
+setInterval(() => held.size && send(), 100);
+</script>"""
 
 
 def start_preview(localization, port=8000):
@@ -26,11 +58,25 @@ def start_preview(localization, port=8000):
         def log_message(self, *args):
             pass
 
-        def do_GET(self):
-            """An endless picture: each JPEG replaces the one before."""
-            if self.path != "/":
-                return self.send_error(404)
+        def reply(self, content, kind):
             self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
+
+        def do_POST(self):
+            """The keys held right now, like "wa". drive() reads them."""
+            keys = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode(errors="replace")
+            localization.keys = (keys, time.monotonic())
+            self.reply(b"", "text/plain")
+
+        def do_GET(self):
+            if self.path == "/":
+                return self.reply(PAGE, "text/html")
+            if self.path != "/live":
+                return self.send_error(404)
+            self.send_response(200)   # an endless picture: each JPEG replaces the one before
             self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
             self.end_headers()
             try:
@@ -112,13 +158,43 @@ def text(img, string, at, color):
     cv2.putText(img, string, (int(at[0]), int(at[1])), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2, cv2.LINE_AA)
 
 
-if __name__ == "__main__":
+def drive(port):
+    """WASD driving through TagNavigator, which has the Arduino and the localization."""
+    from tag_navigator import TagNavigator
+
+    nav = TagNavigator(port, spray_enabled=False)
+    loc, half_track = nav.localization, nav._track / 2
+    if not loc.preview:
+        start_preview(loc)
+    try:
+        while True:
+            nav.check()   # raises if the Arduino or a motor driver has a problem
+            keys, t = loc.keys
+            if time.monotonic() - t > KEYS_EXPIRE_S:
+                keys = ""
+            forward = FORWARD * (("w" in keys) - ("s" in keys))
+            turn = TURN * (("a" in keys) - ("d" in keys))
+            nav.set_velocity(forward - turn * half_track, forward + turn * half_track)
+            time.sleep(0.02)
+    finally:
+        nav.close()   # stops the motors
+
+
+def watch():
     from .localization import Localization
 
     loc = Localization(wheel_radius=1.0, preview=True)   # no odometry here, so the radius doesn't matter
     loc.cfg.update(unsensed_xy_std=0.03, unsensed_heading_std=0.05)   # it may be moved by hand: lean on the tags
+    while True:
+        time.sleep(1)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(prog="python -m localization.preview")
+    p.add_argument("--drive", action="store_true", help="drive with WASD in the browser")
+    p.add_argument("--port", default="COM3" if sys.platform == "win32" else "/dev/ttyACM0", help="the Arduino's serial port")
+    args = p.parse_args()
     try:
-        while True:
-            time.sleep(1)
+        drive(args.port) if args.drive else watch()
     except KeyboardInterrupt:
         pass
