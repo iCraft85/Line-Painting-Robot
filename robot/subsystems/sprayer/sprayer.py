@@ -22,6 +22,7 @@ class Sprayer:
 
     def mark_point(self):
         RobotVisualizer.get_instance().mark_point()
+        Drivetrain.get_instance().spray_dot(0.5)
 
     def periodic(self):
         pass

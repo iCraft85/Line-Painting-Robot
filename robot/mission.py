@@ -27,6 +27,9 @@ def run_teleop():
     if keys[pygame.K_d]:
         rotation += 1.0  # Turn right
 
+    if keys[pygame.K_m]:
+        Sprayer.get_instance().mark_point()
+
     # Send commands to the drivetrain singleton
     drivetrain = Drivetrain.get_instance()
     drivetrain.arcade_drive(forward, -rotation)
