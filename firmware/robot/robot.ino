@@ -24,6 +24,8 @@
 //  P <kp> <ki>   set speed-trim gains   OK
 //  X             stop now and brake     OK   (no ramp; the next nonzero V releases the brake)
 //                (V 0 0 also stops: it ramps down over up to 0.2 s, then brakes)
+//  D <ms>        spray for ms (0 = off,   OK
+//                max 1000), then off by itself
 //  C             clear a latched alarm  OK   (releases EN, as manual 4.8 describes)
 //  ?             settings               I <kp> <ki> <max_rad_s> <ticks_per_rev> <timeout_ms>
 //  errors                               ERR <reason>
@@ -35,12 +37,14 @@
 //   motor A    D9     D7   D8   D6         A0   D2
 //   motor B    D10    D4   D12  D11        A1   D3
 //   BNO055: SDA A4, SCL A5.
+//   Sprayer servo signal: D5. Power the servo from its own 5-6 V supply, ground shared with the R4.
 //
-// Libraries: Adafruit BNO055, Adafruit Unified Sensor. Flash: bash tools/flash.sh firmware/robot
+// Libraries: Adafruit BNO055, Adafruit Unified Sensor, Servo. Flash: bash tools/flash.sh firmware/robot
 
 #include <Arduino.h>
 #include "pwm.h"   // UNO R4 PwmOut: lets us choose the PWM frequency (analogWrite is fixed at 490 Hz)
 #include <Wire.h>
+#include <Servo.h>
 #include <Adafruit_Sensor.h>
 #include <Adafruit_BNO055.h>
 
@@ -86,6 +90,12 @@ const float ACCEL_RAD_S2   = ACCEL_PCT_PER_S * 0.01f * MAX_RAD_S;
 
 float Kp = KP_REL * PCT_PER_RAD_S;               // % duty per rad/s of speed error
 float Ki = KI_REL * PCT_PER_RAD_S;               // % duty per (rad/s * s)
+
+// ===================== sprayer =====================
+const uint8_t   SPRAY_PIN      = 5;
+const int       SPRAY_REST_DEG  = 90;            // servo angle when not spraying (set for your linkage)
+const int       SPRAY_PRESS_DEG = 120;           // servo angle that sprays
+const uint32_t  SPRAY_MAX_MS   = 1000;           // longest single press
 
 // ===================== IMU =====================
 const uint8_t BNO_ADDRESS = 0x28;                // 0x29 if ADR is pulled high (tried too at boot)
@@ -141,6 +151,9 @@ uint32_t lastCtlMs   = 0;
 uint8_t  velCount    = 0;
 uint8_t  streamEvery = 0;       // send E/G/A every N control ticks (0 = off)
 uint8_t  streamCount = 0;
+Servo    sprayServo;
+uint32_t sprayStartMs = 0;
+uint32_t sprayMs      = 0;      // length of the pulse in progress (0 = off)
 
 void onPG_A() { pgTicks[0] = pgTicks[0] + pgDir[0]; pgUs[0] = micros(); }
 void onPG_B() { pgTicks[1] = pgTicks[1] + pgDir[1]; pgUs[1] = micros(); }
@@ -381,6 +394,13 @@ void stopAll() {
   }
 }
 
+// ---------------------- sprayer ----------------------
+void setSpray(uint32_t ms, uint32_t now) {
+  sprayMs = ms;
+  sprayStartMs = now;
+  sprayServo.write(ms ? SPRAY_PRESS_DEG : SPRAY_REST_DEG);
+}
+
 // ---------------------- protocol out ----------------------
 void replyOk()                              { HOST_SERIAL.print(F("OK\n")); }
 void replyErr(const __FlashStringHelper *m) { HOST_SERIAL.print(F("ERR ")); HOST_SERIAL.print(m); HOST_SERIAL.print('\n'); }
@@ -414,6 +434,7 @@ void sendStream() {
 void latchAlarm(uint8_t i) {
   alarmMask |= (1 << i);
   stopAll();
+  setSpray(0, millis());
   enableAll(false);          // releasing EN is also what clears the driver's alarm (manual 4.8)
   HOST_SERIAL.print(F("ALARM ")); HOST_SERIAL.print(motors[i].name); HOST_SERIAL.print('\n');
 }
@@ -588,7 +609,15 @@ void handleLine(char *line) {
     case 'X':
       if (n != 0) { replyErr(F("usage X")); return; }
       stopAll();
+      setSpray(0, now);
       for (uint8_t i = 0; i < 2; i++) { setBrake(motors[i], true, now); motors[i].parked = true; }
+      replyOk();
+      break;
+
+    case 'D':
+      if (n != 1 || a[0] < 0.0f || a[0] > SPRAY_MAX_MS) { replyErr(F("usage D ms (0-1000)")); return; }
+      if (a[0] > 0.0f && (!ready || alarmMask)) { replyErr(F("not ready to spray")); return; }
+      setSpray((uint32_t)a[0], now);
       replyOk();
       break;
 
@@ -663,6 +692,9 @@ void setup() {
   }
   enableAll(true);
 
+  sprayServo.attach(SPRAY_PIN);   // after the motor PWM, so Servo takes a timer that is still free
+  setSpray(0, millis());
+
   pinMode(2, INPUT); pinMode(3, INPUT);
   attachInterrupt(digitalPinToInterrupt(2), onPG_A, RISING);
   attachInterrupt(digitalPinToInterrupt(3), onPG_B, RISING);
@@ -684,6 +716,7 @@ void setup() {
 void loop() {
   pollSerial();
   uint32_t now = millis();
+  if (sprayMs && now - sprayStartMs >= sprayMs) setSpray(0, now);
   if (now - lastCtlMs >= CTL_MS) {
     lastCtlMs = now;
     controlTick(now);

@@ -56,7 +56,6 @@ def get_path_from_csv(filename="waypoints.csv"):
 def get_arrow_autonomous(arrow_length=1.0):
     drivetrain = Drivetrain.get_instance()
     path = get_path_from_csv("arrow_path.csv")
-    print(path)
 
     # Modify path with arrow size
     path_arrow_height = max(abs(x) for x, y in path)

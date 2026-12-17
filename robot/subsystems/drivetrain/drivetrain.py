@@ -74,6 +74,10 @@ class Drivetrain:
 
         self.io.set_velocity(left_speed * max_velocity, right_speed * max_velocity)
 
+    def spray_dot(self, duration: float = 0.1):
+        """Spray one dot lasting duration seconds."""
+        self.io.spray_dot(duration)
+
     def _get_wheel_velocities(self):
         """Read measured left/right wheel velocities if exposed by DrivetrainIO."""
         if hasattr(self.io, "get_wheel_velocities"):
@@ -83,14 +87,7 @@ class Drivetrain:
         return float("nan"), float("nan")
 
     def drive_to_point(self, x: float, y: float, log_dir: str = "logs"):
-        """Generator method that turns in place to face (x, y), then drives straight to it.
-
-        TURN -> DRIVE requires both a small angle error and a small yaw rate, held for
-        SETTLE_TIME, so the robot has stopped swinging before it starts driving.
-        While driving, rotation is commanded as zero. If heading drifts past
-        EXIT_DRIVE_TOL (and the target is still far), it falls back to TURN.
-        Telemetry is logged to CSV.
-        """
+        """Generator method that turns in place to face (x, y), then drives straight to it."""
         self.forward_pid.reset()
         self.rotation_pid.reset()
         state = "TURN"
