@@ -19,6 +19,14 @@ pose = localization.get_position(drivetrain.get_pose())           # every loop
   ideally several within 2.5 m. Tags can stand anywhere, but must not move while it runs.
 - `get_position()` returns at once. The cameras and the math run in the background.
 
+To watch it in a browser (map with tags and robot, left and right camera), open the address it prints:
+
+```
+cd robot && python -m localization.preview             # on its own; move the robot by hand
+```
+
+or inside the robot's program: `Localization(Drivetrain.WHEEL_RADIUS, preview=True)`. Only one program can use the cameras.
+
 In `robot/estimation/pose_estimator.py` that is:
 
 ```python
@@ -46,6 +54,7 @@ comes out the size written in `waypoints.csv`, where today it comes out 1.25 tim
 | `robot/localization/smoother.py` | Fits the last 2 s of motion to the tags seen |
 | `robot/localization/tags.py` | Works out where the tags are, and the robot from them |
 | `robot/localization/camera.py` | Cameras, lens model, tag detection |
+| `robot/localization/preview.py` | The browser preview |
 | `config/` | Camera calibration and mounts, tag size, tuning |
 | `tools/deploy.ps1` | Copy everything to the Pi (replaces what is there) |
 | `tools/calibrate.py left` | Lens calibration in a browser, if a lens was changed or refocused |

@@ -17,6 +17,10 @@ class DrivetrainIO(ABC):
         """Return raw distances in meters traveled by left and right wheels."""
         pass
 
+    def spray_dot(self, duration: float) -> None:
+        """Spray once for duration seconds. Does not block."""
+        pass
+
     @abstractmethod
     def update(self) -> None:
         """Called periodically to read sensors or step simulation."""
@@ -37,6 +41,9 @@ class DrivetrainSimIO(DrivetrainIO):
 
     def get_encoder_positions(self) -> tuple[float, float]:
         return (self.left_position, self.right_position)
+
+    def spray_dot(self, duration: float) -> None:
+        pass  # nothing to actuate in simulation
 
     def update(self) -> None:
         # Dummy simulation code. No inertia or sensor error
@@ -90,6 +97,10 @@ class DrivetrainHardwareIO(DrivetrainIO):
 
     def get_encoder_positions(self):
         return (self.left_position, self.right_position)
+
+    def spray_dot(self, duration: float) -> None:
+        # Sent right away. The Arduino times the pulse and turns the sprayer off itself.
+        self.serial.write(f"D {round(duration * 1000)}\n".encode())
 
     def update(self) -> None:
         if self.serial.in_waiting > 256:

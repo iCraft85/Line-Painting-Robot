@@ -15,7 +15,6 @@ class PoseEstimator:
 
     @classmethod
     def initialize(cls):
-        """Call this once at startup in your main file to inject the right IO layer."""
         if cls._instance is None:
             cls._instance = cls()
         return cls._instance

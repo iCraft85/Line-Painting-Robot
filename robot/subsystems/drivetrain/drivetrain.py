@@ -15,6 +15,12 @@ class Drivetrain:
     SETTLE_TIME = 0.2           # s: angle and omega conditions must both hold this long
     OMEGA_FILTER_ALPHA = 0.3    # low-pass on yaw rate (0-1, lower = smoother)
     WHEEL_RADIUS = 0.1          # meters
+    PATH_CORRECTION_GAIN = 1.0  # 1/s: how hard an offset point is pulled back to the path
+    PATH_LOOKAHEAD = 0.20       # m: pure pursuit lookahead (center following only)
+    PATH_SEARCH_WINDOW = 0.20   # m: how far ahead along the path progress can move per cycle
+    PATH_END_GAIN = 1.0         # 1/s: slowdown near the end of the path
+    PATH_MIN_SPEED = 0.05       # m/s: floor during the slowdown
+    PATH_END_TOL = 0.005        # m: path is finished, or a trigger reached, within this
 
     def __init__(self, io: DrivetrainIO):
         if Drivetrain._instance is not None:
@@ -68,6 +74,10 @@ class Drivetrain:
 
         self.io.set_velocity(left_speed * max_velocity, right_speed * max_velocity)
 
+    def spray_dot(self, duration: float = 0.1):
+        """Spray one dot lasting duration seconds."""
+        self.io.spray_dot(duration)
+
     def _get_wheel_velocities(self):
         """Read measured left/right wheel velocities if exposed by DrivetrainIO."""
         if hasattr(self.io, "get_wheel_velocities"):
@@ -77,14 +87,7 @@ class Drivetrain:
         return float("nan"), float("nan")
 
     def drive_to_point(self, x: float, y: float, log_dir: str = "logs"):
-        """Generator method that turns in place to face (x, y), then drives straight to it.
-
-        TURN -> DRIVE requires both a small angle error and a small yaw rate, held for
-        SETTLE_TIME, so the robot has stopped swinging before it starts driving.
-        While driving, rotation is commanded as zero. If heading drifts past
-        EXIT_DRIVE_TOL (and the target is still far), it falls back to TURN.
-        Telemetry is logged to CSV.
-        """
+        """Generator method that turns in place to face (x, y), then drives straight to it."""
         self.forward_pid.reset()
         self.rotation_pid.reset()
         state = "TURN"
@@ -229,6 +232,176 @@ class Drivetrain:
         finally:
             log_file.flush()
             log_file.close()
+
+    def get_point_position(self, offset=None) -> tuple:
+        """World position of a point fixed to the robot.
+
+        offset is (forward, left) in meters from the axle midpoint, so a point to
+        the right has a negative second value. None means the axle midpoint.
+        """
+        a, b = offset if offset is not None else (0.0, 0.0)
+        c, s = math.cos(self.theta), math.sin(self.theta)
+        return self.x + a * c - b * s, self.y + a * s + b * c
+
+    def follow_path(self, waypoints, offset=None, speed=0.10, max_wheel_speed=0.20,
+                    log_dir: str = "logs", on_trigger=None, trigger_spacing=None,
+                    lead_in=False):
+        """Generator that drives along a polyline of (x, y) waypoints in the odometry frame.
+
+        offset=None      : the axle midpoint follows the path (pure pursuit).
+        offset=(a, b)    : that point follows the path; a > 0 (ahead of the axle).
+
+        speed is the speed of the followed point in m/s. Progress depends on where
+        the point is, not on elapsed time. The path should start at or near
+        get_point_position(offset).
+
+        on_trigger      : called with no arguments at evenly spaced spots on each
+                          segment, including the end of every segment.
+        trigger_spacing : target distance in meters between those spots. It is
+                          adjusted per segment so a whole number of steps fits.
+        lead_in         : True if the first segment only drives to the start of
+                          the shape, so it gets no triggers along it.
+        """
+        if offset is not None and offset[0] <= 0.0:
+            raise ValueError("offset must be ahead of the axle (forward > 0)")
+
+        points = [tuple(waypoints[0])]
+        for p in waypoints[1:]:
+            if math.dist(points[-1], p) > 1e-6:
+                points.append(tuple(p))
+        if len(points) < 2:
+            raise ValueError("path needs at least two distinct waypoints")
+
+        # Distance along the path at each waypoint
+        dists = [0.0]
+        for p, q in zip(points, points[1:]):
+            dists.append(dists[-1] + math.dist(p, q))
+        length = dists[-1]
+
+        # Distances along the path at which to call on_trigger
+        triggers = []
+        if on_trigger is not None:
+            if trigger_spacing is None or trigger_spacing <= 0.0:
+                raise ValueError("trigger_spacing must be a positive distance")
+            # A zero-length lead-in was already removed above, so don't skip a real segment
+            first = 1 if lead_in and math.dist(waypoints[0], waypoints[1]) > 1e-6 else 0
+            triggers.append(dists[first])  # start of the shape
+            for start, end in zip(dists[first:], dists[first + 1:]):
+                count = max(1, round((end - start) / trigger_spacing))
+                step = (end - start) / count
+                triggers += [start + k * step for k in range(1, count + 1)]
+        next_trigger = 0
+
+        os.makedirs(log_dir, exist_ok=True)
+        log_path = os.path.join(log_dir, f"path_log_{time.strftime('%Y%m%d_%H%M%S')}.csv")
+        self.last_log_path = log_path
+        log_file = open(log_path, "w", newline="")
+        writer = csv.writer(log_file)
+        writer.writerow([
+            "t_sec", "x", "y", "theta", "point_x", "point_y", "progress",
+            "path_error", "v_cmd", "omega_cmd", "left_cmd", "right_cmd",
+            "left_meas", "right_meas",
+        ])
+
+        progress = 0.0
+        t_start = time.monotonic()
+        try:
+            while True:
+                px, py = self.get_point_position(offset)
+                progress = self._project_onto_path(points, dists, (px, py), progress)
+                (near_x, near_y), (tx, ty) = self._path_at(points, dists, progress)
+                error = math.hypot(near_x - px, near_y - py)
+
+                # Must stay above the finishing check so the last point fires
+                while (next_trigger < len(triggers)
+                       and progress >= triggers[next_trigger] - self.PATH_END_TOL):
+                    on_trigger()
+                    next_trigger += 1
+
+                if length - progress <= self.PATH_END_TOL:
+                    print(f"Path complete, {error:.3f} m from path | Log saved to {log_path}")
+                    break
+
+                # Slow down near the end
+                point_speed = min(speed, max(self.PATH_END_GAIN * (length - progress),
+                                             self.PATH_MIN_SPEED))
+
+                if offset is None:
+                    v, omega = self._pursuit_command(points, dists, progress, point_speed)
+                else:
+                    # Velocity wanted at the point: along the path, plus a pull back onto it
+                    vx = point_speed * tx + self.PATH_CORRECTION_GAIN * (near_x - px)
+                    vy = point_speed * ty + self.PATH_CORRECTION_GAIN * (near_y - py)
+                    # Rotate into the robot frame, then solve for the robot's motion
+                    c, s = math.cos(self.theta), math.sin(self.theta)
+                    ux = c * vx + s * vy
+                    uy = -s * vx + c * vy
+                    a, b = offset
+                    omega = uy / a
+                    v = ux + omega * b
+
+                left = v - omega * self.track_width / 2.0
+                right = v + omega * self.track_width / 2.0
+
+                # Scale both wheels together so the direction of travel is preserved
+                scale = min(1.0, max_wheel_speed / max(abs(left), abs(right), 1e-9))
+                left, right, v, omega = (k * scale for k in (left, right, v, omega))
+                self.io.set_velocity(left, right)
+
+                left_meas, right_meas = self._get_wheel_velocities()
+                writer.writerow([f"{value:.4f}" for value in (
+                    time.monotonic() - t_start, self.x, self.y, self.theta, px, py,
+                    progress, error, v, omega, left, right, left_meas, right_meas,
+                )])
+                yield
+        finally:
+            # Runs on completion, errors, and if the generator is closed early
+            self.io.set_velocity(0.0, 0.0)
+            log_file.close()
+
+    def _project_onto_path(self, points, dists, pos, progress):
+        """Distance along the path of the closest spot at or just ahead of progress.
+
+        Only a short window is searched, so a path that crosses itself or ends
+        where it started can't make progress jump.
+        """
+        window_end = progress + self.PATH_SEARCH_WINDOW
+        best_s, best_d = progress, float("inf")
+        for i in range(len(points) - 1):
+            s0, s1 = dists[i], dists[i + 1]
+            if s1 < progress or s0 > window_end:
+                continue
+            (x0, y0), (x1, y1) = points[i], points[i + 1]
+            seg = s1 - s0
+            along = ((pos[0] - x0) * (x1 - x0) + (pos[1] - y0) * (y1 - y0)) / seg
+            s = min(max(s0 + along, progress, s0), s1, window_end)
+            f = (s - s0) / seg
+            d = math.hypot(x0 + f * (x1 - x0) - pos[0], y0 + f * (y1 - y0) - pos[1])
+            if d < best_d:
+                best_s, best_d = s, d
+        return best_s
+
+    @staticmethod
+    def _path_at(points, dists, s):
+        """Position and unit direction of the path at distance s along it."""
+        i = 0
+        while i < len(points) - 2 and s >= dists[i + 1]:
+            i += 1
+        (x0, y0), (x1, y1) = points[i], points[i + 1]
+        seg = dists[i + 1] - dists[i]
+        f = min(max((s - dists[i]) / seg, 0.0), 1.0)
+        pos = (x0 + f * (x1 - x0), y0 + f * (y1 - y0))
+        return pos, ((x1 - x0) / seg, (y1 - y0) / seg)
+
+    def _pursuit_command(self, points, dists, progress, speed):
+        """(v, omega) that steers the axle midpoint toward a spot further along the path."""
+        (gx, gy), _ = self._path_at(points, dists, progress + self.PATH_LOOKAHEAD)
+        heading = math.atan2(gy - self.y, gx - self.x) - self.theta
+        alpha = math.atan2(math.sin(heading), math.cos(heading))
+        if abs(alpha) > math.radians(60):   # facing well away: turn in place first
+            return 0.0, alpha
+        reach = max(math.hypot(gx - self.x, gy - self.y), 0.05)
+        return speed, 2.0 * speed * math.sin(alpha) / reach
 
     def periodic(self):
         """Call this every control loop cycle."""

@@ -23,8 +23,9 @@ from .tags import TagLocalizer, TagMap, edge_lengths, pose_to_transform, reproj_
 
 
 class Localization:
-    def __init__(self, wheel_radius):
-        """wheel_radius: the one your odometry uses (m). If it isn't the real one, distances are corrected."""
+    def __init__(self, wheel_radius, preview=False):
+        """wheel_radius: the one your odometry uses (m). If it isn't the real one, distances are corrected.
+        preview: show the map and both cameras in a browser, at the address it prints."""
         c = self.cfg = load_config("localization")
         self.scale = load_config("robot")["wheel_radius"] / wheel_radius
         self.cameras = load_models()
@@ -43,8 +44,13 @@ class Localization:
         self._odo_log, self._pose_log = deque(), deque()   # (time, values) of the last seconds
         self._rejects = 0
 
+        self.seen = {}                   # (camera, tag id) -> newest detection, for the preview
+
         self.tags = TagDetector()
         atexit.register(self.tags.close)
+        if preview:
+            from .preview import start_preview
+            start_preview(self)
         self._survey()
         threading.Thread(target=self._run, daemon=True).start()
 
@@ -58,9 +64,14 @@ class Localization:
         forward = (x - x0) * math.cos(th0 + turn / 2) + (y - y0) * math.sin(th0 + turn / 2)
         self._travel = (self._travel[0] + forward * self.scale, self._travel[1] + turn)
 
-        pose, travel = self._corrected   # moved on by the odometry since
+        x, y, th = self.position()
+        return {"x": x, "y": y, "theta": th}
+
+    def position(self):
+        """(x, y, heading): the latest correction, moved on by the odometry since."""
+        pose, travel = self._corrected
         x, y, th = predict(pose, travel, self._travel)
-        return {"x": float(x), "y": float(y), "theta": wrap_angle(float(th))}
+        return float(x), float(y), wrap_angle(float(th))
 
     def _run(self):
         while True:
@@ -87,6 +98,7 @@ class Localization:
         """New tag detections, without those at the image edges, where the lens calibration is weakest."""
         out, margin = [], self.cfg["edge_margin_frac"]
         for d in self.tags.poll():
+            self.seen[d.camera_id, d.tag_id] = d
             size = np.array([self.cameras[d.camera_id].width, self.cameras[d.camera_id].height])
             if (d.corners >= margin * size).all() and (d.corners <= (1 - margin) * size).all():
                 out.append(d)
@@ -137,7 +149,7 @@ class Localization:
     def _move(self, now, distance, turn):
         """Move the estimate with the odometry and grow its uncertainty."""
         c = self.cfg
-        var_xy = c["odom_xy_std"] ** 2 * abs(distance)
+        var_xy = c["odom_xy_std"] ** 2 * abs(distance) + c["unsensed_xy_std"] ** 2
         var_th = (c["odom_heading_std_dist"] ** 2 * abs(distance) + c["odom_heading_std_turn"] ** 2 * abs(turn)
                   + c["unsensed_heading_std"] ** 2)
         mid = self.x[2] + turn / 2

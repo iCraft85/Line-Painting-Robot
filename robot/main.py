@@ -8,28 +8,29 @@ from subsystems.drivetrain import (
     DrivetrainHardwareIO,
     DrivetrainSimIO,
 )
+from subsystems.sprayer.sprayer import Sprayer
 
-<<<<<<< HEAD
-# Configures if we should run in sim or real mode
-IS_REAL_ROBOT = False
-=======
 IS_REAL_ROBOT = True # Set to False to run sim mode
 IS_TELELOP = False # Set to False to run in auto
->>>>>>> 1bbe16b22e0323b8c1200a41db3daf24fbded6d1
+
+SPRAYER_POSITION = (0.10, -0.10) # meters from robot center
 
 def main():
     if IS_REAL_ROBOT:
-        io = DrivetrainHardwareIO("COM3", Drivetrain.WHEEL_RADIUS)
+        # io = DrivetrainHardwareIO("COM4", Drivetrain.WHEEL_RADIUS)
+        io = DrivetrainHardwareIO("COM3", Drivetrain.WHEEL_RADIUS) # When running on the pi
         print("Running on REAL hardware.")
     else:
         io = DrivetrainSimIO(Drivetrain.WHEEL_RADIUS)
         print("Running in SIMULATION.")
 
     drivetrain = Drivetrain.initialize(io)
+    sprayer = Sprayer.initialize()
     pose_estimator = PoseEstimator.initialize()
-    visualizer = RobotVisualizer()
+    visualizer = RobotVisualizer(sprayer_offset=SPRAYER_POSITION)
 
     auto_generator = get_autonomous()
+
 
     while True:
         start_time = time.time()
@@ -43,6 +44,7 @@ def main():
 
         drivetrain.periodic()
         pose_estimator.periodic()
+        sprayer.periodic()
 
         # Update visualizer
         pose = pose_estimator.get_pose()

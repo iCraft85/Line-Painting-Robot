@@ -18,7 +18,8 @@ odom_xy_std: 0.03          # m after 1 m
 odom_heading_std_dist: 0.05  # rad after 1 m driven straight (about 3 deg)
 odom_heading_std_turn: 0.008 # rad per sqrt(rad) turned: the gyro read 360 deg spins within ~1 deg (2026-12-13).
                              # At 0.05 the heading counted as uncertain after ~30 deg of turning, which paused mapping.
-unsensed_heading_std: 0.002  # rad per loop, always
+unsensed_xy_std: 0.0       # m per loop, always (0.03 in the standalone preview, which has no odometry)
+unsensed_heading_std: 0.002  # rad per loop, always (0.05 there)
 
 pixel_sigma: 0.5           # Tag corner noise (px); scales the tag pose covariance
 tag_floor_xy: 0.08         # When restarting from a single frame: minimum std in x and y (m). Was 0.03; a 360 deg spin on 2026-12-13 showed
