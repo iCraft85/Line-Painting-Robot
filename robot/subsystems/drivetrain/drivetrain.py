@@ -19,7 +19,7 @@ class Drivetrain:
     PATH_LOOKAHEAD = 0.20       # m: pure pursuit lookahead (center following only)
     PATH_SEARCH_WINDOW = 0.20   # m: how far ahead along the path progress can move per cycle
     PATH_END_GAIN = 1.0         # 1/s: slowdown near the end of the path
-    PATH_MIN_SPEED = 0.05       # m/s: floor during the slowdown
+    PATH_MIN_SPEED = 0.10       # m/s: floor during the slowdown (slower and the drivers cut power)
     PATH_END_TOL = 0.005        # m: path is finished, or a trigger reached, within this
 
     def __init__(self, io: DrivetrainIO):
@@ -47,6 +47,10 @@ class Drivetrain:
 
         # Keep track of previous encoder readings to calculate deltas
         self.last_left_pos, self.last_right_pos = self.io.get_encoder_positions()
+
+        # Optional callable returning (x, y, theta), e.g. the AprilTag localization.
+        # When set, it replaces wheel-only odometry in periodic().
+        self.pose_source = None
 
         # Store the path of the most recent auto-drive log
         self.last_log_path = None
@@ -295,6 +299,15 @@ class Drivetrain:
         os.makedirs(log_dir, exist_ok=True)
         log_path = os.path.join(log_dir, f"path_log_{time.strftime('%Y%m%d_%H%M%S')}.csv")
         self.last_log_path = log_path
+
+        # The path it was asked to follow, for tools/plot_run.py. lead_in = 1 on the first point
+        # when the first segment only drives to the start of the shape.
+        with open(log_path[:-4] + "_waypoints.csv", "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["x", "y", "lead_in"])
+            for i, (px, py) in enumerate(points):
+                w.writerow([f"{px:.4f}", f"{py:.4f}", int(lead_in and i == 0)])
+
         log_file = open(log_path, "w", newline="")
         writer = csv.writer(log_file)
         writer.writerow([
@@ -406,6 +419,10 @@ class Drivetrain:
     def periodic(self):
         """Call this every control loop cycle."""
         self.io.update()
+
+        if self.pose_source is not None:
+            self.x, self.y, self.theta = self.pose_source()
+            return
 
         left_pos, right_pos = self.io.get_encoder_positions()
         d_left = left_pos - self.last_left_pos

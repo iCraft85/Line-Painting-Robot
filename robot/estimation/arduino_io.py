@@ -77,6 +77,16 @@ class ArduinoIO:
             except (serial.SerialException, OSError):
                 pass   # update() notices the lost port
 
+    def spray(self, duration_s):
+        """Spray for duration_s seconds. The Arduino times the pulse. Thread safe."""
+        with self._write_lock:
+            if self._serial is None or self._send_at is not None:   # unplugged, or still booting
+                return
+            try:
+                self._serial.write(b"D %d\n" % round(duration_s * 1000))
+            except (serial.SerialException, OSError):
+                pass   # update() notices the lost port
+
     def _send_wheels(self, now):
         with self._write_lock:
             ser, cmd = self._serial, self._wheel_cmd
