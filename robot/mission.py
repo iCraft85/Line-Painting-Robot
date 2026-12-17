@@ -2,6 +2,7 @@ import csv
 import os
 
 import pygame
+from main import SPRAYER_POSITION
 from subsystems.drivetrain import Drivetrain
 
 
@@ -30,8 +31,11 @@ def run_teleop():
     drivetrain.arcade_drive(forward, -rotation)
 
 def get_csv_autonomous(filename="waypoints.csv"):
-    """Reads x, y waypoints from a CSV file located in the same directory as mission.py."""
-    
+    drivetrain = Drivetrain.get_instance()
+    path = get_path_from_csv(filename)
+    yield from drivetrain.follow_path(path, offset=None) # no sprayer offset
+
+def get_path_from_csv(filename="waypoints.csv"):
     # Get the directory where this current script (mission.py) is saved
     script_dir = os.path.dirname(os.path.abspath(__file__))
     file_path = os.path.join(script_dir, filename)
@@ -41,19 +45,33 @@ def get_csv_autonomous(filename="waypoints.csv"):
         return
 
     print(f"Loading autonomous mission from {file_path}...")
-
-    drivetrain = Drivetrain.get_instance()
     
     with open(file_path, mode='r') as file:
-        reader = csv.DictReader(file)
-        for row in reader:
-            target_x = float(row['x'])
-            target_y = float(row['y'])
-            
-            yield from drivetrain.drive_to_point(target_x, target_y)
+        waypoints = [(float(row['x']), float(row['y'])) for row in csv.DictReader(file)]
+
+    
+    return waypoints
+
+def get_arrow_autonomous(arrow_length=1.0):
+    drivetrain = Drivetrain.get_instance()
+    path = get_path_from_csv("arrow_path.csv")
+    print(path)
+
+    # Modify path with arrow size
+    path_arrow_height = max(abs(x) for x, y in path)
+
+    scale_factor = arrow_length / path_arrow_height if path_arrow_height != 0 else 1.0
+    path = [(x * scale_factor, y * scale_factor) for x, y in path]
+
+    # Shift the path so that it doesn't try to start on top of the robot
+    path = [(x + 0.5, y) for x, y in path]
+
+    # Start from the right point
+    path = [drivetrain.get_point_position(SPRAYER_POSITION)] + path
+
+    yield from drivetrain.follow_path(path, offset=SPRAYER_POSITION)
 
 def get_autonomous():
     """Returns a yield loop with auto actions"""
     # yield from get_csv_autonomous("straight.csv")
-    yield from get_csv_autonomous("waypoints.csv")
-    
+    yield from get_arrow_autonomous()
