@@ -9,13 +9,10 @@ from subsystems.drivetrain import (
     DrivetrainSimIO,
 )
 
-<<<<<<< HEAD
-# Configures if we should run in sim or real mode
-IS_REAL_ROBOT = False
-=======
-IS_REAL_ROBOT = True # Set to False to run sim mode
+IS_REAL_ROBOT = False # Set to False to run sim mode
 IS_TELELOP = False # Set to False to run in auto
->>>>>>> 1bbe16b22e0323b8c1200a41db3daf24fbded6d1
+
+SPRAYER_POSITION = (0.10, -0.10) # meters from robot center
 
 def main():
     if IS_REAL_ROBOT:
@@ -27,7 +24,7 @@ def main():
 
     drivetrain = Drivetrain.initialize(io)
     pose_estimator = PoseEstimator.initialize()
-    visualizer = RobotVisualizer()
+    visualizer = RobotVisualizer(sprayer_offset=SPRAYER_POSITION)
 
     auto_generator = get_autonomous()
 
