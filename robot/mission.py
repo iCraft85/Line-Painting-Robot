@@ -4,6 +4,7 @@ import os
 import pygame
 from main import SPRAYER_POSITION
 from subsystems.drivetrain import Drivetrain
+from subsystems.sprayer.sprayer import Sprayer
 
 
 def run_teleop():
@@ -69,7 +70,12 @@ def get_arrow_autonomous(arrow_length=1.0):
     # Start from the right point
     path = [drivetrain.get_point_position(SPRAYER_POSITION)] + path
 
-    yield from drivetrain.follow_path(path, offset=SPRAYER_POSITION)
+    yield from drivetrain.follow_path(
+        path, offset=SPRAYER_POSITION,
+        on_trigger=Sprayer.get_instance().mark_point,   # or your sprayer's method
+        trigger_spacing=0.10,
+        lead_in=True,
+    )
 
 def get_autonomous():
     """Returns a yield loop with auto actions"""

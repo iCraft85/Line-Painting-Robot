@@ -1,0 +1,27 @@
+from debug.visualizer import RobotVisualizer
+
+
+class Sprayer:
+    _instance = None
+
+    def __init__(self):
+        Sprayer._instance = self
+
+    @classmethod
+    def initialize(cls):
+        if cls._instance is None:
+            cls._instance = cls()
+        return cls._instance
+
+    @classmethod
+    def get_instance(cls) -> 'Sprayer':
+        if cls._instance is None:
+            raise Exception("Sprayer has not been initialized yet! Call Sprayer.initialize() first.")
+        return cls._instance
+        
+
+    def mark_point(self):
+        RobotVisualizer.get_instance().mark_point()
+
+    def periodic(self):
+        pass

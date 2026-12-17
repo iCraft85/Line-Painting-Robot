@@ -1,27 +1,26 @@
+from .drivetrain_io import DrivetrainIO
+from simple_pid import PID
 import csv
 import math
 import os
 import time
 
-from simple_pid import PID
-
-from .drivetrain_io import DrivetrainIO
-
 
 class Drivetrain:
     _instance = None
-    AT_TARGET_TOL = 0.03        # meters from the target to be called close enough
-    ENTER_DRIVE_TOL = 0.04      # rad
-    EXIT_DRIVE_TOL = 0.10       # rad
-    ENTER_DRIVE_OMEGA = 0.03    # rad/s
-    SETTLE_TIME = 0.2           # s
-    OMEGA_FILTER_ALPHA = 0.3    # 0-1, lower = smoother
+    AT_TARGET_TOL = 0.03       # meters: close enough to consider the target reached
+    ENTER_DRIVE_TOL = 0.04      # rad (~2.3 deg): close enough to start driving forward
+    EXIT_DRIVE_TOL = 0.10       # rad (~5.7 deg): safety net, re-turn if heading drifts this far
+    ENTER_DRIVE_OMEGA = 0.03    # rad/s: max yaw rate allowed to start driving (tune from logs)
+    SETTLE_TIME = 0.2           # s: angle and omega conditions must both hold this long
+    OMEGA_FILTER_ALPHA = 0.3    # low-pass on yaw rate (0-1, lower = smoother)
     WHEEL_RADIUS = 0.1          # meters
-    PATH_CORRECTION_GAIN = 1.0  # 1/s
-    PATH_LOOKAHEAD = 0.20       # m
-    PATH_SEARCH_WINDOW = 0.20   # m
-    PATH_END_GAIN = 1.0         # 1/s slowdown near end of path
-    PATH_MIN_SPEED = 0.05       # m/s
+    PATH_CORRECTION_GAIN = 1.0  # 1/s: how hard an offset point is pulled back to the path
+    PATH_LOOKAHEAD = 0.20       # m: pure pursuit lookahead (center following only)
+    PATH_SEARCH_WINDOW = 0.20   # m: how far ahead along the path progress can move per cycle
+    PATH_END_GAIN = 1.0         # 1/s: slowdown near the end of the path
+    PATH_MIN_SPEED = 0.05       # m/s: floor during the slowdown
+    PATH_END_TOL = 0.005        # m: path is finished, or a trigger reached, within this
 
     def __init__(self, io: DrivetrainIO):
         if Drivetrain._instance is not None:
@@ -84,7 +83,14 @@ class Drivetrain:
         return float("nan"), float("nan")
 
     def drive_to_point(self, x: float, y: float, log_dir: str = "logs"):
-        """Generator that turns towards the point and drives to it"""
+        """Generator method that turns in place to face (x, y), then drives straight to it.
+
+        TURN -> DRIVE requires both a small angle error and a small yaw rate, held for
+        SETTLE_TIME, so the robot has stopped swinging before it starts driving.
+        While driving, rotation is commanded as zero. If heading drifts past
+        EXIT_DRIVE_TOL (and the target is still far), it falls back to TURN.
+        Telemetry is logged to CSV.
+        """
         self.forward_pid.reset()
         self.rotation_pid.reset()
         state = "TURN"
@@ -241,7 +247,8 @@ class Drivetrain:
         return self.x + a * c - b * s, self.y + a * s + b * c
 
     def follow_path(self, waypoints, offset=None, speed=0.10, max_wheel_speed=0.20,
-                    log_dir: str = "logs"):
+                    log_dir: str = "logs", on_trigger=None, trigger_spacing=None,
+                    lead_in=False):
         """Generator that drives along a polyline of (x, y) waypoints in the odometry frame.
 
         offset=None      : the axle midpoint follows the path (pure pursuit).
@@ -250,6 +257,13 @@ class Drivetrain:
         speed is the speed of the followed point in m/s. Progress depends on where
         the point is, not on elapsed time. The path should start at or near
         get_point_position(offset).
+
+        on_trigger      : called with no arguments at evenly spaced spots on each
+                          segment, including the end of every segment.
+        trigger_spacing : target distance in meters between those spots. It is
+                          adjusted per segment so a whole number of steps fits.
+        lead_in         : True if the first segment only drives to the start of
+                          the shape, so it gets no triggers along it.
         """
         if offset is not None and offset[0] <= 0.0:
             raise ValueError("offset must be ahead of the axle (forward > 0)")
@@ -266,6 +280,20 @@ class Drivetrain:
         for p, q in zip(points, points[1:]):
             dists.append(dists[-1] + math.dist(p, q))
         length = dists[-1]
+
+        # Distances along the path at which to call on_trigger
+        triggers = []
+        if on_trigger is not None:
+            if trigger_spacing is None or trigger_spacing <= 0.0:
+                raise ValueError("trigger_spacing must be a positive distance")
+            # A zero-length lead-in was already removed above, so don't skip a real segment
+            first = 1 if lead_in and math.dist(waypoints[0], waypoints[1]) > 1e-6 else 0
+            triggers.append(dists[first])  # start of the shape
+            for start, end in zip(dists[first:], dists[first + 1:]):
+                count = max(1, round((end - start) / trigger_spacing))
+                step = (end - start) / count
+                triggers += [start + k * step for k in range(1, count + 1)]
+        next_trigger = 0
 
         os.makedirs(log_dir, exist_ok=True)
         log_path = os.path.join(log_dir, f"path_log_{time.strftime('%Y%m%d_%H%M%S')}.csv")
@@ -287,7 +315,13 @@ class Drivetrain:
                 (near_x, near_y), (tx, ty) = self._path_at(points, dists, progress)
                 error = math.hypot(near_x - px, near_y - py)
 
-                if length - progress <= self.AT_TARGET_TOL:
+                # Must stay above the finishing check so the last point fires
+                while (next_trigger < len(triggers)
+                       and progress >= triggers[next_trigger] - self.PATH_END_TOL):
+                    on_trigger()
+                    next_trigger += 1
+
+                if length - progress <= self.PATH_END_TOL:
                     print(f"Path complete, {error:.3f} m from path | Log saved to {log_path}")
                     break
 

@@ -8,6 +8,7 @@ from subsystems.drivetrain import (
     DrivetrainHardwareIO,
     DrivetrainSimIO,
 )
+from subsystems.sprayer.sprayer import Sprayer
 
 IS_REAL_ROBOT = False # Set to False to run sim mode
 IS_TELELOP = False # Set to False to run in auto
@@ -23,6 +24,7 @@ def main():
         print("Running in SIMULATION.")
 
     drivetrain = Drivetrain.initialize(io)
+    sprayer = Sprayer.initialize()
     pose_estimator = PoseEstimator.initialize()
     visualizer = RobotVisualizer(sprayer_offset=SPRAYER_POSITION)
 
@@ -40,6 +42,7 @@ def main():
 
         drivetrain.periodic()
         pose_estimator.periodic()
+        sprayer.periodic()
 
         # Update visualizer
         pose = pose_estimator.get_pose()
