@@ -27,29 +27,19 @@ cd robot && python -m localization.preview             # on its own; move the ro
 
 or inside the robot's program: `Localization(Drivetrain.WHEEL_RADIUS, preview=True)`. Only one program can use the cameras.
 
-In `robot/estimation/pose_estimator.py` that is:
+`robot/main.py` already does this, through `robot/tag_navigator.py`: at startup it measures the tags in view, turns the
+robot once around to map the rest, then draws the arrow. `Drivetrain.get_pose()` is the corrected position there, so
+`follow_path` and `drive_to_point` steer by it. With `IS_REAL_ROBOT = False` there are no tags, only simulated odometry.
 
-```python
-from localization import Localization                              # top of the file
-
-self.localization = Localization(Drivetrain.WHEEL_RADIUS)         # end of __init__
-
-def periodic(self):
-    pose = self.localization.get_position(Drivetrain.get_instance().get_pose())
-    self.x, self.y, self.theta = pose["x"], pose["y"], pose["theta"]
-```
-
-`Drivetrain.drive_to_point` steers by `self.get_pose()`, which is the uncorrected odometry. To drive by the corrected
-position, use `PoseEstimator`'s pose there instead.
-
-**Distances become real metres.** `Drivetrain.WHEEL_RADIUS` is 0.1, but the wheels roll like 0.125 m
-(`config/robot.yaml`), so the odometry reads 20% short. `get_position()` corrects for that, so a path driven by it
-comes out the size written in `waypoints.csv`, where today it comes out 1.25 times bigger.
+**Distances are real metres.** `Drivetrain.WHEEL_RADIUS` is 0.1, but the wheels roll like 0.125 m. `main.py` uses the
+0.125 from `config/robot.yaml`. If your own odometry uses another radius, pass that one to `Localization`, which corrects it.
 
 ## Files
 
 | File | What it does |
 | --- | --- |
+| `robot/tag_navigator.py` | Connects the Arduino and the localization to `main.py`, and does the mapping spin |
+| `robot/estimation/arduino_io.py` | Serial link to the Arduino: encoders, gyro, wheel speeds, sprayer |
 | `robot/localization/localization.py` | `get_position()`, and the loop behind it |
 | `robot/localization/smoother.py` | Fits the last 2 s of motion to the tags seen |
 | `robot/localization/tags.py` | Works out where the tags are, and the robot from them |
@@ -57,6 +47,7 @@ comes out the size written in `waypoints.csv`, where today it comes out 1.25 tim
 | `robot/localization/preview.py` | The browser preview |
 | `config/` | Camera calibration and mounts, tag size, tuning |
 | `tools/deploy.ps1` | Copy everything to the Pi (replaces what is there) |
+| `tools/fetch_logs.ps1` | Copy the logs from the Pi. Do this before deploying, which deletes them there |
 | `tools/calibrate.py left` | Lens calibration in a browser, if a lens was changed or refocused |
 | `tools/calibrate_mounts.py --write` | If a camera was bumped: robot still, 2-4 tags in both views |
 

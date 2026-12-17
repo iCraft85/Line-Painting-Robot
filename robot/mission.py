@@ -1,4 +1,5 @@
 import csv
+import math
 import os
 
 import pygame
@@ -69,17 +70,25 @@ def get_arrow_autonomous(arrow_length=1.0):
     # Shift the path so that it doesn't try to start on top of the robot
     path = [(x + 0.5, y) for x, y in path]
 
+    # The CSV is relative to the robot. Place it where the robot is and faces now,
+    # since the mapping spin leaves it a little off its starting pose.
+    pose = drivetrain.get_pose()
+    c, s = math.cos(pose["theta"]), math.sin(pose["theta"])
+    path = [(pose["x"] + c * x - s * y, pose["y"] + s * x + c * y) for x, y in path]
+
     # Start from the right point
     path = [drivetrain.get_point_position(SPRAYER_POSITION)] + path
 
     yield from drivetrain.follow_path(
         path, offset=SPRAYER_POSITION,
+        speed=0.20, max_wheel_speed=0.25,
         on_trigger=Sprayer.get_instance().mark_point,   # or your sprayer's method
         trigger_spacing=0.10,
         lead_in=True,
     )
 
-def get_autonomous():
+def get_autonomous(navigator):
     """Returns a yield loop with auto actions"""
+    yield from navigator.map_surroundings()
     # yield from get_csv_autonomous("straight.csv")
     yield from get_arrow_autonomous()

@@ -26,9 +26,15 @@ scp $Archive "${Pi}:~/lpr.tgz"
 if ($LASTEXITCODE) { exit 1 }
 
 # Delete everything in the old copy except .venv, so files removed locally are removed on the Pi too.
-$Remote = "mkdir -p ~/line-painting-robot && cd ~/line-painting-robot && " +
+# Windows tar can pack folders read-only, and nothing in a read-only folder can be deleted, so make
+# the old copy writable first and the new one writable after unpacking.
+# Windows tar also lists some folders before files that go in them, so the Pi must not lock a folder
+# until everything is unpacked (--delay-directory-restore). The warning flag hides harmless notes about
+# Windows file flags.
+$Remote = "mkdir -p ~/line-painting-robot && chmod -R u+rwX ~/line-painting-robot && " +
+          "cd ~/line-painting-robot && " +
           "find . -mindepth 1 -maxdepth 1 ! -name .venv -exec rm -rf {} + && " +
-          "cd ~ && tar -xzf lpr.tgz && rm lpr.tgz"
+          "cd ~ && tar --delay-directory-restore --warning=no-unknown-keyword -xzf lpr.tgz && rm lpr.tgz && chmod -R u+rwX ~/line-painting-robot"
 if ($Setup) {
     $Remote += " && cd ~/line-painting-robot && " +
                "(test -d .venv || python3 -m venv .venv) && " +
