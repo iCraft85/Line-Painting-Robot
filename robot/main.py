@@ -2,6 +2,8 @@ import os
 import sys
 import time
 
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1") # before numpy loads: small matrices are faster on one core
+
 from debug.visualizer import RobotVisualizer
 from estimation.pose_estimator import PoseEstimator
 from mission import *
@@ -30,12 +32,16 @@ def main():
         sprayer = Sprayer.initialize()
         pose_estimator = PoseEstimator.initialize()
         visualizer = RobotVisualizer(sprayer_offset=SPRAYER_POSITION)
+        if IS_REAL_ROBOT:
+            navigator.localization.visualizer = visualizer # shows the path and paint in the browser preview
 
         auto_generator = get_autonomous(navigator)
 
         while True:
             start_time = time.time()
-            navigator.check()
+            if not navigator.check():
+                time.sleep(0.02)
+                continue
             if IS_TELELOP:
                 run_teleop()
             else:

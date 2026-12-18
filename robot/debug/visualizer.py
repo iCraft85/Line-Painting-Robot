@@ -1,5 +1,6 @@
 import math
 import sys
+import time
 
 import pygame
 
@@ -28,6 +29,9 @@ class RobotVisualizer:
 
         self.sprayer_position = None  # current sprayer position, set by update()
         self.marked_points = []       # places where the sprayer actually marked
+        self.path = []                # the shape to paint, for the browser preview
+        self.paint = []               # sprayer positions while it was spraying
+        self.spray_until = 0.0
 
         RobotVisualizer._instance = self
 
@@ -87,6 +91,9 @@ class RobotVisualizer:
                 py = int(origin_y - pt[1] * self.scale)
                 pygame.draw.circle(self.screen, (255, 150, 0), (px, py), 3)
 
+        if time.monotonic() < self.spray_until:
+            self.paint.append(self.sprayer_position)
+
         # Robot body
         rx = int(origin_x + robot_x * self.scale)
         ry = int(origin_y - robot_y * self.scale)
@@ -117,7 +124,8 @@ class RobotVisualizer:
         # Refresh display
         pygame.display.flip()
 
-    def mark_point(self):
-        """Record a mark at the current sprayer position. Shown from the next update()."""
+    def mark_point(self, duration):
+        """Record a mark at the current sprayer position, spraying for duration seconds. Shown from the next update()."""
+        self.spray_until = time.monotonic() + duration
         if self.sprayer_position is not None:
             self.marked_points.append(self.sprayer_position)

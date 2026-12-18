@@ -4,6 +4,7 @@ Settings are in config/camera_<left|right>.yaml: device.linux is the USB port pa
 device.windows the DirectShow index, controls are v4l2 settings (exposure in units of 100 us).
 """
 
+import math
 import platform
 import queue
 import subprocess
@@ -68,7 +69,9 @@ class Camera:
 
     def __init__(self, camera_id):
         self.camera_id = camera_id
-        self.cap = _open(load_config(f"camera_{camera_id}"))
+        self.config = load_config(f"camera_{camera_id}")
+        self.exposure = self.config["controls"]["exposure_time_absolute"]
+        self.cap = _open(self.config)
         self._lock = threading.Lock()
         self._frame = self._returned = None
         self._running = True
@@ -100,6 +103,14 @@ class Camera:
                 return frame
             time.sleep(0.002)
         return None
+
+    def set_exposure(self, value):
+        """value in units of 100 us. Lasts until the program ends; the config file keeps its own."""
+        self.exposure = value
+        if ON_WINDOWS:   # DirectShow counts in powers of two of a second
+            self.cap.set(cv2.CAP_PROP_EXPOSURE, round(math.log2(value / 10000)))
+        else:
+            _set_v4l2(self.config["device"]["linux"], {"exposure_time_absolute": value})
 
     def close(self):
         self._running = False
@@ -154,6 +165,7 @@ class TagDetector:
     def __init__(self):
         from pupil_apriltags import Detector   # here, so the calibration tools run without it
         self.cameras, self._threads, self._queue, self._running = [], [], queue.Queue(), True
+        self._found = {"left": [], "right": []}   # number of tags in each recent frame, for tune_exposure()
         # quad_decimate=1: full resolution, slower, but far tags are only ~17 px wide.
         # nthreads=1: more corrupted memory in testing, and each camera has its own thread anyway.
         new_detector = lambda: Detector(families=load_config("tags")["family"], quad_decimate=1.0, nthreads=1)
@@ -172,9 +184,11 @@ class TagDetector:
             frame = cam.wait_new()
             if frame is None:
                 continue
-            for d in detector.detect(frame.image):
-                if d.hamming <= 1:   # one wrong bit is safe to fix in tag36h11
-                    self._queue.put(TagDetection(frame.t, cam.camera_id, d.tag_id, d.corners.astype(float)))
+            tags = [d for d in detector.detect(frame.image) if d.hamming <= 1]   # one wrong bit is safe to fix in tag36h11
+            self._found[cam.camera_id].append(len(tags))
+            del self._found[cam.camera_id][:-100]
+            for d in tags:
+                self._queue.put(TagDetection(frame.t, cam.camera_id, d.tag_id, d.corners.astype(float)))
 
     def poll(self):
         """Detections since the last call, only the newest per camera and tag."""
@@ -183,6 +197,28 @@ class TagDetector:
             d = self._queue.get()
             newest[(d.camera_id, d.tag_id)] = d
         return list(newest.values())
+
+    def tune_exposure(self):
+        """Generator, robot standing still (7 s): tries other exposures. Each camera keeps the one that finds
+        the most tags, or the one it had if none is better."""
+        before = [cam.exposure for cam in self.cameras]
+        scores = [[] for _ in self.cameras]   # (tags per frame, exposure) per camera
+        for factor in (1, 1/3, 2/3, 3/2, 8/3):   # times the one it has, so it works in daylight and indoors
+            for cam, old in zip(self.cameras, before):
+                cam.set_exposure(max(1, round(factor * old)))
+            for seconds in (0.4, 1.0):   # let it settle, then count
+                for found in self._found.values():
+                    found.clear()
+                end = time.monotonic() + seconds
+                while time.monotonic() < end:
+                    yield
+            for cam, score in zip(self.cameras, scores):
+                found = list(self._found[cam.camera_id])
+                score.append((round(sum(found) / max(len(found), 1), 1), cam.exposure))
+        for cam, old, score in zip(self.cameras, before, scores):
+            cam.set_exposure(max(score, key=lambda s: s[0])[1])
+            print(f"Exposure {cam.camera_id}: " + (f"not the problem, stays at {old}" if cam.exposure == old
+                                                   else f"changed from {old} to {cam.exposure}"))
 
     def close(self):
         self._running = False

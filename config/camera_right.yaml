@@ -1,14 +1,23 @@
-device: {linux: '/dev/v4l/by-path/platform-fd500000.pcie-pci-0000:01:00.0-usb-0:1.1:1.0-video-index0',
-  windows: 1}
+device:
+  {
+    linux: "/dev/v4l/by-path/platform-fd500000.pcie-pci-0000:01:00.0-usb-0:1.1:1.0-video-index0",
+    windows: 1,
+  }
 fourcc: MJPG
 fps: 60
-controls: {auto_exposure: 1, exposure_time_absolute: 60, gain: 30}
+controls: { auto_exposure: 1, exposure_time_absolute: 110, gain: 30 }
 dshow_exposure: -8
 resolution: [640, 480]
 camera_matrix:
-- [465.70442149246685, 0.0, 315.5233127777242]
-- [0.0, 463.82218522080535, 239.60823760608582]
-- [0.0, 0.0, 1.0]
-distortion: [0.42884473030148745, -1.2465626769388356, -0.00037298491837669254, 0.0002539264438349512,
-  1.0123837173636998]
+  - [465.70442149246685, 0.0, 315.5233127777242]
+  - [0.0, 463.82218522080535, 239.60823760608582]
+  - [0.0, 0.0, 1.0]
+distortion:
+  [
+    0.42884473030148745,
+    -1.2465626769388356,
+    -0.00037298491837669254,
+    0.0002539264438349512,
+    1.0123837173636998,
+  ]
 rms: 0.5177839321569767

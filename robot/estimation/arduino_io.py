@@ -22,6 +22,7 @@ from collections import deque
 import serial
 
 RETRY_S = 2.0   # time between reopen attempts while unplugged
+STUCK_S = 2.0   # a wheel that is driven but doesn't count for this long has a broken encoder, or is blocked
 BOOT_S = 2.5    # opening the port resets the Arduino; it takes about this long to boot
 
 
@@ -50,10 +51,13 @@ class ArduinoIO:
         self._accel = deque()     # (time.monotonic(), (ax, ay, az)) for the last few seconds
         self.down_since = None     # time.monotonic() the port was lost, while unplugged
         self.alarm = None          # motor driver that reported ALARM, until the Arduino reboots
+        self.stuck = None          # "left" or "right": driven but not counting, until the Arduino restarts
+        self._counts, self._counted_t = (0, 0), [0.0, 0.0]   # the last ticks, and when each wheel was last fine
+        self._reset = False
         self._serial = None
         self._buffer = b""
         self._next_try = 0.0
-        self._send_at = None
+        self._send_at, self._asked_t = None, 0.0   # when to ask for the stream, and when that was last done
         self._enc_base = (0.0, 0.0)   # positions when the Arduino last rebooted
         self._last_e_ms = None
         self._open(time.monotonic())
@@ -76,6 +80,10 @@ class ArduinoIO:
                 self._send_wheels(time.monotonic())
             except (serial.SerialException, OSError):
                 pass   # update() notices the lost port
+
+    def reset(self):
+        """Restart the Arduino and reopen the port, at the next update(). Firmware without "Z" only gets the reopening."""
+        self._reset = True
 
     def spray(self, duration_s):
         """Spray for duration_s seconds. The Arduino times the pulse. Thread safe."""
@@ -119,11 +127,22 @@ class ArduinoIO:
             if now >= self._next_try:
                 self._open(now)
             return
+        if self._reset:
+            self._reset = False
+            try:
+                self._serial.write(b"X\nZ\n")
+                self._serial.flush()
+            except (serial.SerialException, OSError):
+                pass
+            self._lost(now)
+            return
         try:
+            if self._send_at is None and now - max(self.last_enc_t or 0.0, self._asked_t) > 1.0:
+                self._send_at = now   # the stream stopped: the request or the boot banner may have got lost
             if self._send_at is not None and now >= self._send_at:
                 with self._write_lock:
                     self._serial.write(b"S %d\n" % self.stream_hz)
-                    self._send_at = None   # booted: wheel commands sent before now would be lost
+                    self._send_at, self._asked_t = None, now   # booted: wheel commands sent before now would be lost
             self._send_wheels(now)
             waiting = self._serial.in_waiting
             if waiting:
@@ -165,7 +184,7 @@ class ArduinoIO:
             self._serial = ser
             self._sent_cmd = None          # send the current command again once booted
         self._buffer = b""
-        self.down_since = None
+        self.down_since = self.stuck = None
         self._rebase()
 
     def _lost(self, now):
@@ -179,15 +198,16 @@ class ArduinoIO:
         self._next_try = now + RETRY_S
 
     def _rebase(self):
-        """The Arduino rebooted: its tick counters restart at 0, so continue from here."""
-        self._enc_base = self._positions
+        """The Arduino may have rebooted: continue from here, whatever the next reading counts from."""
         self._last_e_ms = None
 
     def _parse(self, f, now):
+        if f[:1] == [b"#"]:
+            print("Arduino:", b" ".join(f[1:]).decode(errors="replace"))
         try:   # a line garbled by a reset is skipped
             if f[:1] == [b"#"] and b"ready" in f:
                 self._rebase()   # boot banner: tick counts restart at 0
-                self.alarm = None
+                self.alarm = self.stuck = None
                 self._sent_cmd = None   # resend the current command (a stop becomes a brake again)
                 self._send_at = time.monotonic()   # and ask for the stream again: the port may not have closed
             elif f[:1] == [b"ALARM"]:
@@ -205,7 +225,17 @@ class ArduinoIO:
                 # timestamp wrapping (micros() wraps every 71 minutes: a jump of almost 2^32).
                 if self._last_e_ms is not None and t < self._last_e_ms and self._last_e_ms - t < 2 ** 31:
                     self._rebase()
+                if self._last_e_ms is None:
+                    self._enc_base = (self._positions[0] - left * self.meters_per_tick,
+                                      self._positions[1] - right * self.meters_per_tick)
                 self._last_e_ms = t
+                driven = self._wheel_cmd or (0.0, 0.0)
+                for i, (count, name) in enumerate(((left, "left"), (right, "right"))):
+                    if count != self._counts[i] or abs(driven[i]) < 0.5:   # rad/s: slower gets no power
+                        self._counted_t[i] = now
+                    elif now - self._counted_t[i] > STUCK_S:
+                        self.stuck = name
+                self._counts = (left, right)
                 self._positions = (self._enc_base[0] + left * self.meters_per_tick,
                                    self._enc_base[1] + right * self.meters_per_tick)
                 self.last_enc_t = now

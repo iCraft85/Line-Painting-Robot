@@ -2,4 +2,4 @@
 # (see robot/localization/tags.py). Only the printed size matters.
 
 family: tag36h11
-tag_size: 0.156          # Black square edge (m), measured 156 mm on 2026-12-13
+tag_size: 0.155575       # Black square edge to edge (m): 6 1/8 in

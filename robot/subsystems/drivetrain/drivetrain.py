@@ -21,6 +21,10 @@ class Drivetrain:
     PATH_END_GAIN = 1.0         # 1/s: slowdown near the end of the path
     PATH_MIN_SPEED = 0.10       # m/s: floor during the slowdown (slower and the drivers cut power)
     PATH_END_TOL = 0.005        # m: path is finished, or a trigger reached, within this
+    LINE_SPEED = 0.17           # m/s: drive_line
+    TURN_SPEED = 0.13           # m/s: wheel speed of turn_to. The motor drivers can't go below 0.122
+    STOP_LEAD = 0.15            # s: the robot keeps moving about this long after a stop command
+    TURN_TOL = 0.025            # rad (~1.4 deg): turn_to is close enough
 
     def __init__(self, io: DrivetrainIO):
         if Drivetrain._instance is not None:
@@ -371,6 +375,72 @@ class Drivetrain:
             # Runs on completion, errors, and if the generator is closed early
             self.io.set_velocity(0.0, 0.0)
             log_file.close()
+
+    def stop_for(self, seconds):
+        """Generator that stands still."""
+        self.io.set_velocity(0.0, 0.0)
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            yield
+
+    def turn_to(self, heading, turn=None):
+        """Generator that turns in place to heading (rad). turn: about how far to turn (rad, positive = left), to
+        go the long way round. The shortest way if it isn't given."""
+        lead = 2 * self.TURN_SPEED / self.track_width * self.STOP_LEAD
+        for _ in range(5):   # it may stop a little off: check, and correct
+            left = self._heading_error(heading)   # still to turn. Not wrapped, so it can be more than half a turn
+            if turn is not None:
+                left += 2 * math.pi * round((turn - left) / (2 * math.pi))
+                turn = None
+            if abs(left) < self.TURN_TOL:
+                return
+            side = math.copysign(1.0, left)
+            while True:
+                self.io.set_velocity(-side * self.TURN_SPEED, side * self.TURN_SPEED)
+                before = self.theta
+                yield
+                left -= math.atan2(math.sin(self.theta - before), math.cos(self.theta - before))
+                if side * left < lead:
+                    break
+            yield from self.stop_for(0.5)
+
+    def drive_line(self, start, end, on_step=None, run_up=0.0, run_out=0.0, step=0.05, reverse=False, turn=None):
+        """Generator that turns in place, then drives the axle midpoint along the straight line from start to end.
+
+        on_step, if given, is called about every step meters, without stopping, except in the first
+        run_up and the last run_out meters. reverse: drive backwards. turn: see turn_to.
+        """
+        direction = math.atan2(end[1] - start[1], end[0] - start[0])
+        c, s = math.cos(direction), math.sin(direction)
+        heading = direction + math.pi if reverse else direction
+        length = math.dist(start, end)
+        steps = []
+        if on_step is not None:
+            active = length - run_up - run_out
+            count = max(1, round(active / step))
+            steps = [run_up + k * active / count for k in range(count)]
+
+        yield from self.turn_to(heading, turn)
+        while True:
+            dx, dy = self.x - start[0], self.y - start[1]
+            along = dx * c + dy * s
+            if steps and along >= steps[0]:
+                steps.pop(0)
+                on_step()
+            if along >= length - self.LINE_SPEED * self.STOP_LEAD:
+                break
+            # Steer back to the line by speeding up one wheel: the other can't go slower
+            to_line = min(max(3.0 * (dx * s - dy * c), -0.3), 0.3)
+            steer = min(max(1.2 * (self._heading_error(heading) + to_line), -0.06), 0.06)
+            slow, fast = self.LINE_SPEED, self.LINE_SPEED + abs(steer)
+            left, right = (slow, fast) if (steer > 0) != reverse else (fast, slow)
+            self.io.set_velocity(*((-left, -right) if reverse else (left, right)))
+            yield
+        yield from self.stop_for(0.5)
+
+    def _heading_error(self, heading):
+        """How far to turn left to face heading (rad), in -pi to pi."""
+        return math.atan2(math.sin(heading - self.theta), math.cos(heading - self.theta))
 
     def _project_onto_path(self, points, dists, pos, progress):
         """Distance along the path of the closest spot at or just ahead of progress.

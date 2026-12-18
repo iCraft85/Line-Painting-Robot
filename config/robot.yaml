@@ -7,6 +7,15 @@ wheel_radius: 0.125 # Effective drive wheel radius (m), calibrated 2026-12-13 fr
 wheel_base: 0.61 # Distance between drive wheel contact points (m). Same as Drivetrain.track_width
 encoder_counts_per_rev: 225 # Encoder counts per wheel revolution (new gear ratio). Same as DrivetrainHardwareIO
 
+body: # Outline from the middle of the drive axle (m), for keeping clear of the tags. The robot is 27 in (0.686 m) long
+  front: 0.20   # MEASURE: the cameras are 0.18 ahead of the axle
+  back: -0.49   # the rest of the 0.686 m, behind the axle, with the caster
+  left: 0.33    # outside of the wheel
+  right: -0.42  # the sprayer sticks out
+
+caster: [-0.40, -0.45, -0.49] # Where it may touch the floor behind the axle (m), for keeping off the wet paint.
+                             # MEASURE, then one or two numbers are enough
+
 nozzle_offset: # Spray nozzle position in chassis frame (m): x forward of the wheel axle, y left of centre
   x: 0.0     # beside the axle. MEASURE: + if the can is ahead of the wheel centres, - if behind
   y: -0.38   # 5-10 cm right of the right wheel (wheel at -0.305). MEASURE from the robot's centre line

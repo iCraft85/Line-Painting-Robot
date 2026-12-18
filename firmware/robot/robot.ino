@@ -26,8 +26,10 @@
 //                (V 0 0 also stops: it ramps down over up to 0.2 s, then brakes)
 //  D <ms>        spray for ms (0 = off,   OK
 //                max 1000), then off by itself
+//  Z             restart the Arduino         (boot banner follows)
 //  C             clear a latched alarm  OK   (releases EN, as manual 4.8 describes)
 //  ?             settings               I <kp> <ki> <max_rad_s> <ticks_per_rev> <timeout_ms>
+//  If it hangs for WATCHDOG_MS (e.g. the I2C bus locks up), it restarts by itself. The boot text says why it restarted.
 //  errors                               ERR <reason>
 //  alarm event                          ALARM A  /  ALARM B   (both motors stopped)
 //  status text                          # ...   (boot banner: "# robot ready")
@@ -45,6 +47,7 @@
 #include "pwm.h"   // UNO R4 PwmOut: lets us choose the PWM frequency (analogWrite is fixed at 490 Hz)
 #include <Wire.h>
 #include <Servo.h>
+#include <WDT.h>
 #include <Adafruit_Sensor.h>
 #include <Adafruit_BNO055.h>
 
@@ -66,6 +69,7 @@ const bool  INVERT_DIR_B      = false;           // (B is mounted mirrored)
 const float    ACCEL_PCT_PER_S = 500.0f;         // setpoint ramp, % of full speed per second (0 -> 100% in 0.2 s)
 const uint32_t DIR_DWELL_MS    = 50;             // standstill time before F/R changes (manual 4.4: stop first)
 const float    STOP_RAD_S      = 1.2f;           // "at rest" threshold for direction changes
+const uint32_t WATCHDOG_MS     = 2000;           // restart if it hangs this long (the chip rounds it up to 2.8 s)
 const uint32_t CMD_TIMEOUT_MS  = 500;            // 0 disables the watchdog
 const uint32_t BRAKE_HOLD_MS   = 3000;           // brake this long after stopping, then let go (push by hand)
 const float    VEL_ALPHA       = 0.5f;           // speed filter (1 = none)
@@ -96,6 +100,9 @@ const uint8_t   SPRAY_PIN      = 5;
 const int       SPRAY_REST_DEG  = 90;            // servo angle when not spraying (set for your linkage)
 const int       SPRAY_PRESS_DEG = 120;           // servo angle that sprays
 const uint32_t  SPRAY_MAX_MS   = 1000;           // longest single press
+const bool      SPRAY_WIGGLE   = false;           // no spray can: swing back and forth where it would spray.
+                                                 // Set to false to paint, or the line comes out dashed
+const uint32_t  WIGGLE_MS      = 250;            // time for each swing
 
 // ===================== IMU =====================
 const uint8_t BNO_ADDRESS = 0x28;                // 0x29 if ADR is pulled high (tried too at boot)
@@ -259,7 +266,7 @@ bool readLinAcc() {   // linear acceleration, 100 LSB per m/s^2
   return true;
 }
 
-bool setupIMU() {
+bool setupIMU(bool hung) {   // hung: the last run hung, maybe in the library's begin(), so don't use that
   // The sequence Mason's sketch uses, which finds this BNO055: wait for an address to answer,
   // then let the library set the chip up (IMU mode: gyro + accel, no magnetometer). Then check
   // that this sketch's own register reads work. Tried at 100 kHz first (the R4's I2C can lock
@@ -273,6 +280,7 @@ bool setupIMU() {
     bool a28 = false, a29 = false;
     uint32_t t0 = millis();
     while (millis() - t0 < 1200) {   // the BNO055 needs ~650 ms after power-up
+      WDT.refresh();
       if ((a28 = i2cAck(0x28))) break;
       if ((a29 = i2cAck(0x29))) break;
       delay(10);
@@ -283,10 +291,17 @@ bool setupIMU() {
     if (!a28 && !a29) continue;
     bnoAddr = a28 ? 0x28 : 0x29;
     bno = a28 ? &bno28 : &bno29;
-    if (!bno->begin(OPERATION_MODE_IMUPLUS)) { HOST_SERIAL.print(F("# BNO055 setup (library begin) failed\n")); continue; }
-    Wire.setClock(i2cClock);   // the library calls Wire.begin() again; setClock reopens the bus cleanly
-    bno->setExtCrystalUse(true);
-    delay(50);
+    WDT.refresh();
+    // Still running if only the Arduino restarted: keep it, with its gyro calibration.
+    bool up = imuAlive() && readReg(0x3D) == OPERATION_MODE_IMUPLUS;
+    if (!up && hung) up = reinitIMU();
+    else if (!up && bno->begin(OPERATION_MODE_IMUPLUS)) {
+      up = true;
+      Wire.setClock(i2cClock);   // the library calls Wire.begin() again; setClock reopens the bus cleanly
+      bno->setExtCrystalUse(true);
+      delay(50);
+    }
+    if (!up) { HOST_SERIAL.print(F("# BNO055 setup failed\n")); continue; }
     int id = readReg(0x00);
     HOST_SERIAL.print(F("# chip id read: ")); HOST_SERIAL.print(id, HEX); HOST_SERIAL.print(F(" (want A0)\n"));
     float h = readHeading();
@@ -305,6 +320,7 @@ void waitGyroCal() {
   uint32_t t0 = millis();
   uint8_t gyro = 0;
   while (millis() - t0 < CAL_TIMEOUT_MS) {
+    WDT.refresh();
     int cal = readReg(0x35);                     // CALIB_STAT: gyro status in bits 5-4 (0-3)
     gyro = (cal < 0) ? 0 : (cal >> 4) & 0x03;
     if (gyro >= 3) break;
@@ -395,10 +411,15 @@ void stopAll() {
 }
 
 // ---------------------- sprayer ----------------------
+void moveSprayServo(uint32_t now) {
+  bool press = sprayMs && (!SPRAY_WIGGLE || (now / WIGGLE_MS) % 2 == 0);
+  sprayServo.write(press ? SPRAY_PRESS_DEG : SPRAY_REST_DEG);
+}
+
 void setSpray(uint32_t ms, uint32_t now) {
   sprayMs = ms;
   sprayStartMs = now;
-  sprayServo.write(ms ? SPRAY_PRESS_DEG : SPRAY_REST_DEG);
+  moveSprayServo(now);
 }
 
 // ---------------------- protocol out ----------------------
@@ -621,6 +642,12 @@ void handleLine(char *line) {
       replyOk();
       break;
 
+    case 'Z':
+      stopAll();
+      setSpray(0, now);
+      NVIC_SystemReset();
+      break;
+
     case 'C':
       if (n != 0) { replyErr(F("usage C")); return; }
       if (!alarmMask) { replyOk(); return; }           // nothing to clear
@@ -673,8 +700,24 @@ void pollSerial() {
 }
 
 // ---------------------- Arduino ----------------------
+bool reportReset() {   // print why the Arduino restarted. True if it hung
+  uint16_t why = R_SYSTEM->RSTSR1;
+  bool power = R_SYSTEM->RSTSR0 & (R_SYSTEM_RSTSR0_PORF_Msk | R_SYSTEM_RSTSR0_LVD0RF_Msk);
+  R_BSP_RegisterProtectDisable(BSP_REG_PROTECT_OM_LPC_BATT);
+  R_SYSTEM->RSTSR1 = 0;   // the flags stay set until cleared
+  R_SYSTEM->RSTSR0 = 0;
+  R_BSP_RegisterProtectEnable(BSP_REG_PROTECT_OM_LPC_BATT);
+  bool hung = !power && (why & R_SYSTEM_RSTSR1_WDTRF_Msk);
+  HOST_SERIAL.print(F("# restarted: "));
+  HOST_SERIAL.print(power ? F("power was off or dipped\n") : hung ? F("the program hung (watchdog)\n")
+                    : (why & R_SYSTEM_RSTSR1_SWRF_Msk) ? F("asked to\n") : F("reset pin, or unknown\n"));
+  return hung;
+}
+
 void setup() {
   HOST_SERIAL.begin(HOST_BAUD);
+  bool hung = reportReset();
+  WDT.begin(WATCHDOG_MS);
   uint32_t now = millis();
   for (uint8_t i = 0; i < 2; i++) {
     Motor &m = motors[i];
@@ -700,7 +743,7 @@ void setup() {
   attachInterrupt(digitalPinToInterrupt(3), onPG_B, RISING);
 
   startWire();
-  imuOk = setupIMU();
+  imuOk = setupIMU(hung);
   if (imuOk) {
     HOST_SERIAL.print(F("# BNO055 online at 0x")); HOST_SERIAL.print(bnoAddr, HEX); HOST_SERIAL.print('\n');
     waitGyroCal();
@@ -714,11 +757,13 @@ void setup() {
 }
 
 void loop() {
+  WDT.refresh();
   pollSerial();
   uint32_t now = millis();
   if (sprayMs && now - sprayStartMs >= sprayMs) setSpray(0, now);
   if (now - lastCtlMs >= CTL_MS) {
     lastCtlMs = now;
+    if (SPRAY_WIGGLE && sprayMs) moveSprayServo(now);
     controlTick(now);
     imuTick(now);
   }

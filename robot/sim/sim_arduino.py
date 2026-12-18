@@ -14,7 +14,7 @@ class SimArduino:
         self.x, self.y, self.heading = start   # true pose, in the startup frame
         self.yaw, self.last_gyro_t = 0.0, None
         self.last_enc_t = None
-        self.down_since = self.alarm = None
+        self.alarm = self.stuck = None
         self.sprays = []                       # true pose at each spray command
         self._cmd = (0.0, 0.0)
         self._positions = (0.0, 0.0)

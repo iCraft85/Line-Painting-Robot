@@ -3,6 +3,7 @@ from subsystems.drivetrain import Drivetrain
 
 class Sprayer:
     _instance = None
+    SPRAY_TIME = 0.5 # seconds per mark
 
     def __init__(self):
         Sprayer._instance = self
@@ -21,8 +22,8 @@ class Sprayer:
         
 
     def mark_point(self):
-        RobotVisualizer.get_instance().mark_point()
-        Drivetrain.get_instance().spray_dot(0.5)
+        RobotVisualizer.get_instance().mark_point(self.SPRAY_TIME)
+        Drivetrain.get_instance().spray_dot(self.SPRAY_TIME)
 
     def periodic(self):
         pass

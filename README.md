@@ -29,8 +29,24 @@ python -m localization.preview             # cameras only, move the robot by han
 
 or inside the robot's program: `Localization(Drivetrain.WHEEL_RADIUS, preview=True)`. Only one program can use the cameras.
 
-`robot/main.py` already does this, through `robot/tag_navigator.py`: at startup it measures the tags in view, turns the
-robot once around to map the rest, then draws the arrow. `Drivetrain.get_pose()` is the corrected position there, so
+Blue is where the robot went, and while it draws the arrow, pink is the same from the encoders and IMU alone. Once `main.py` starts the arrow, the map shows its path in white and the paint in orange, from where the sprayer was while
+it was on.
+
+The sliders in the corner set each camera's exposure (1 to 90) until the program ends. You can also type the number.
+About 7 suits daylight outside, and 60 indoors. To keep a value, put it in
+`exposure_time_absolute` in `config/camera_<left|right>.yaml`.
+
+`robot/main.py` already does this, through `robot/tag_navigator.py`: at startup it measures the tags in view, then turns
+the robot once around in 15 degree steps, stopping only until each tag in view has been seen often enough. Then it corrects
+all tag positions and the camera tilts together, which also adds most tags that are still yellow in the preview (circles on
+the map). It drives up to any that are left, from one to the next, and leaves a tag out after two tries.
+
+Then it draws the largest arrow (0.5 to 2 m) that fits between the tags (`robot/arrow_planner.py`), about in the middle of them. It paints
+one straight side at a time without stopping, some of them driving backwards, because that needs less room. It keeps the robot
+20 cm from the middle of every tag, and its wheels off the wet paint: check `body` and `caster` in `config/robot.yaml`.
+If the encoders or the IMU stop working, the preview says so, and the robot pauses and restarts the
+Arduino (`Z` in `firmware/robot/robot.ino`). If it sees no tags at startup, or can't see a tag up close, it tries other
+camera exposures and keeps the one that finds the most tags. `Drivetrain.get_pose()` is the corrected position there, so
 `follow_path` and `drive_to_point` steer by it. With `IS_REAL_ROBOT = False` there are no tags, only simulated odometry.
 
 **Distances are real metres.** `Drivetrain.WHEEL_RADIUS` is 0.1, but the wheels roll like 0.125 m. `main.py` uses the
@@ -41,6 +57,7 @@ robot once around to map the rest, then draws the arrow. `Drivetrain.get_pose()`
 | File | What it does |
 | --- | --- |
 | `robot/tag_navigator.py` | Connects the Arduino and the localization to `main.py`, and does the mapping spin |
+| `robot/arrow_planner.py` | Finds the largest arrow that fits, and the route to paint it |
 | `robot/estimation/arduino_io.py` | Serial link to the Arduino: encoders, gyro, wheel speeds, sprayer |
 | `robot/localization/localization.py` | `get_position()`, and the loop behind it |
 | `robot/localization/smoother.py` | Fits the last 2 s of motion to the tags seen |

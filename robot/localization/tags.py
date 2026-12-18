@@ -17,6 +17,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+REFINE_PIXEL_SIGMA = 2.0         # px: refine() trusts tag corners this much. Calibration errors repeat, so more than the noise
+REFINE_TILT_SIGMA = math.radians(1)   # ... and assumes the cameras are mounted within about this of the config
 LEAN_PRIOR = math.radians(15)   # tags are taken as upright unless sightings show about this much lean
 AMBIGUITY = 2.0                 # a second fit within this factor of the best one's cost is a mirror pose
 
@@ -79,7 +81,7 @@ def _jacobian(fun, x, r0, eps=1e-6):
     return J
 
 
-def least_squares(fun, x0, max_iters=30):
+def least_squares(fun, x0, max_iters=30, jacobian=_jacobian):
     """Levenberg-Marquardt on |fun(x)|^2. fun returns residuals, or None where x is invalid.
     Returns (x, residuals, jacobian); jacobian is None if it can't be evaluated."""
     x = np.asarray(x0, dtype=float)
@@ -88,7 +90,7 @@ def least_squares(fun, x0, max_iters=30):
         return x, None, None
     cost, lam = r @ r, 1e-3
     for _ in range(max_iters):
-        J = _jacobian(fun, x, r)
+        J = jacobian(fun, x, r)
         if J is None:
             return x, r, None
         A, g = J.T @ J, J.T @ r
@@ -103,7 +105,7 @@ def least_squares(fun, x0, max_iters=30):
                 lam *= 10
         if not improved or np.abs(step).max() < 1e-7:
             break
-    return x, r, _jacobian(fun, x, r)
+    return x, r, jacobian(fun, x, r)
 
 
 # One tag
@@ -297,6 +299,118 @@ class TagMap:
         rms = float(np.sqrt(np.mean(np.sum(r.reshape(-1, 2) ** 2, axis=1))))
         return p, FitStatus(math.sqrt(cov[0, 0] + cov[1, 1]), math.sqrt(cov[3, 3]), rms,
                             reproj_limit(px, self.max_rms_px, self.rms_tag_frac))
+
+
+def rough_tag(tag_id, stops, cameras, tag_size):
+    """A first guess of a tag that isn't on the map, from where each stop saw it. None if it can't be worked out."""
+    guesses = []
+    for (x, y, th), _, seen in stops:
+        for (c, i), px in seen.items():
+            if i == tag_id:
+                guesses += [tag_params(pose_to_transform(x, y, yaw=th) @ cameras[c].T_chassis_cam @ T)
+                            for T in tag_candidates(px, cameras[c], tag_size)[:1]]
+    if not guesses:
+        return None
+    x, y, z, _, lean = map(float, np.median(guesses, axis=0))
+    yaw = guesses[0][3] + float(np.median([wrap_angle(g[3] - guesses[0][3]) for g in guesses]))
+    return Tag(tag_id, x, y, z, wrap_angle(yaw), max(-0.6, min(0.6, lean)))
+
+
+def refine(tag_map, cameras, stops):
+    """Fit all tags and all places the robot stood still at together, so errors don't build up from tag to tag.
+    Tags that aren't on the map yet are fitted too, starting from rough_tag().
+    stops: [(pose, odometry pose, {(camera, tag id): corners})], in order. The first pose stays where it is.
+    It also finds how far each camera is tilted from its configured mount, so that doesn't bend the map.
+    Returns ({tag id: Tag}, RMS px before, after, {camera: (corrected T_chassis_cam, tilt in deg)},
+    {tag id: FitStatus}), or None."""
+    ids = {i for _, _, seen in stops for _, i in seen}
+    known = {i: tag_map.tags.get(i) or rough_tag(i, stops, cameras, tag_map.tag_size) for i in ids}
+    ids = sorted(i for i in ids if known[i] is not None)
+    stops = [(pose, odometry, {key: px for key, px in seen.items() if key[1] in ids}) for pose, odometry, seen in stops]
+    start, odometry = (np.array([s[k] for s in stops], dtype=float) for k in (0, 1))
+    rows = {c: [(k, ids.index(i), px) for k, (_, _, seen) in enumerate(stops) for (cam, i), px in seen.items() if cam == c]
+            for c in cameras}
+    rows = {c: r for c, r in rows.items() if r}
+    if not rows:
+        return None
+    names = list(rows)
+    pixels = np.vstack([px for r in rows.values() for _, _, px in r])
+    local, n = local_corners(tag_map.tag_size), 3 * (len(stops) - 1)
+    m = n + 5 * len(ids)   # parameters: n for the stops, 5 per tag up to m, then 3 per camera
+
+    def moves(poses):   # from each stop to the next: forward, left, turn
+        d, c, s = np.diff(poses, axis=0), np.cos(poses[:-1, 2]), np.sin(poses[:-1, 2])
+        return np.column_stack([c * d[:, 0] + s * d[:, 1], c * d[:, 1] - s * d[:, 0], d[:, 2]])
+
+    driven = moves(odometry)
+    sigma = np.column_stack([0.01 + 0.03 * np.hypot(driven[:, 0], driven[:, 1])] * 2 + [np.full(len(driven), 0.005)])
+
+    def pixel_errors(p):
+        poses, corners = np.vstack([start[:1], p[:n].reshape(-1, 3)]), [
+            transform_points(tag_transform(*t), local) for t in p[n:m].reshape(-1, 5)]
+        out = []
+        for c, r, tilt in zip(names, rows.values(), p[m:].reshape(-1, 3)):
+            R = make_transform(cv2.Rodrigues(tilt)[0], np.zeros(3))
+            T = [R @ invert(pose_to_transform(x, y, yaw=th) @ cameras[c].T_chassis_cam) for x, y, th in poses]
+            pts = np.vstack([transform_points(T[k], corners[i]) for k, i, _ in r])
+            if (pts[:, 2] < 0.05).any():
+                return None   # behind the camera
+            out.append(cameras[c].project(pts))
+        return np.vstack(out) - pixels
+
+    def residuals(p):
+        e = pixel_errors(p)
+        if e is None:
+            return None
+        off = moves(np.vstack([start[:1], p[:n].reshape(-1, 3)])) - driven
+        off[:, 2] = (off[:, 2] + math.pi) % (2 * math.pi) - math.pi
+        return np.concatenate([e.ravel() / REFINE_PIXEL_SIGMA, (off / sigma).ravel(), p[n:m].reshape(-1, 5)[:, 4] / LEAN_PRIOR, p[m:] / REFINE_TILT_SIGMA])
+
+    # Each residual depends on few parameters, so shift many at once. Per shift: which parameter moves each residual
+    stop, tag = np.repeat([(k, i) for r in rows.values() for k, i, _ in r], 8, axis=0).T
+    camera = np.repeat(np.arange(len(rows)), [8 * len(r) for r in rows.values()])
+    edge, lean, tilt = np.repeat(np.arange(len(driven)), 3), np.arange(len(ids)), np.arange(3 * len(rows))
+    shifts = []
+    for odd in (0, 1):   # neighbouring stops share a residual, so every other one
+        k = np.concatenate([np.where(stop % 2 == odd, stop, 0), edge + (edge % 2 != odd), 0 * lean, 0 * tilt])
+        shifts += [np.where(k > 0, 3 * (k - 1) + j, -1) for j in range(3)]   # the first stop doesn't move
+    for j in range(5):
+        shifts.append(np.concatenate([n + 5 * tag + j, 0 * edge - 1, n + 5 * lean + j, 0 * tilt - 1]))
+    for j in range(3):
+        shifts.append(np.concatenate([m + 3 * camera + j, 0 * edge - 1, 0 * lean - 1, np.where(tilt % 3 == j, m + tilt, -1)]))
+
+    def jacobian(fun, p, r0, eps=1e-6):
+        J = np.zeros((r0.size, p.size))
+        for column in shifts:
+            row, step = np.flatnonzero(column >= 0), np.zeros(p.size)
+            step[column[row]] = eps
+            r = fun(p + step)
+            if r is None:
+                return None
+            J[row, column[row]] = (r - r0)[row] / eps
+        return J
+
+    p0 = np.concatenate([start[1:].ravel(), *[(t.x, t.y, t.z, t.yaw, t.lean) for t in (known[i] for i in ids)],
+                         np.zeros(3 * len(rows))])
+    if pixel_errors(p0) is None:
+        return None
+    p, _, J = least_squares(residuals, p0, jacobian=jacobian)
+    if J is None:
+        return None
+    rms = lambda p: float(np.sqrt(np.mean(np.sum(pixel_errors(p) ** 2, axis=1))))
+    tags = {i: Tag(i, *map(float, t[:3]), wrap_angle(float(t[3])), float(t[4])) for i, t in zip(ids, p[n:m].reshape(-1, 5))}
+    mounts = {c: (cameras[c].T_chassis_cam @ invert(make_transform(cv2.Rodrigues(tilt)[0], np.zeros(3))),
+                  math.degrees(np.linalg.norm(tilt))) for c, tilt in zip(names, p[m:].reshape(-1, 3))}
+    cov, errors, seen_tag = np.linalg.pinv(J.T @ J), np.sum(pixel_errors(p) ** 2, axis=1), tag[::2]
+    # REFINE_PIXEL_SIGMA is cautious, for weighing the corners against the odometry. How certain the tags are follows from
+    # how well everything fits, but never better than 0.8 px: calibration errors that fit well are still there
+    scale, fits = max(0.8, math.sqrt(np.mean(errors) / 2)) / REFINE_PIXEL_SIGMA, {}
+    for k, i in enumerate(ids):
+        a, mine = n + 5 * k, seen_tag == k
+        fits[i] = FitStatus(scale * math.sqrt(cov[a, a] + cov[a + 1, a + 1]), scale * math.sqrt(cov[a + 3, a + 3]),
+                            float(np.sqrt(np.mean(errors[mine]))),
+                            reproj_limit(pixels[mine], tag_map.max_rms_px, tag_map.rms_tag_frac))
+    return tags, rms(p0), rms(p), mounts, fits
 
 
 # Robot pose from tags
